@@ -1,9 +1,39 @@
 # Release Notes
 
-## Unreleased
+## v2.4.0 November 30, 2026
+
+This release restores the Windows desktop installer and includes security hardening, wallet recovery compatibility changes, and Bitcoin and Liquid transaction fixes since v2.3.0.
+
+### Upgrade notes
+
 - BIP39 imports now NFKD-normalize the mnemonic and passphrase. Re-importing a wallet created by an older Specter version with a non-ASCII passphrase will derive different keys unless you select the explicit legacy BIP39 recovery option (no Unicode normalization). ASCII passphrases are unaffected. When adding keys to an existing hot-wallet device, the new root must match an existing master fingerprint; no keys are added on a mismatch. #2752
-- Specter refuses to write JSON through a symlink (including a symlinked `config.json`). Replace the link with a regular file in a private data directory before upgrading. Existing data paths owned by another user are not chmodded at startup; Specter logs a warning when it cannot restrict their permissions.
-- Security: HWI bridge no longer trusts X-Forwarded-Host when deciding whether a request is same-origin. Behind a reverse proxy that rewrites the Host header, add your public Specter URL to the HWI bridge whitelist (or forward the original Host). Reported by EZO Labs Security (superbot-helper).
+- Specter refuses to write JSON through a symlink (including a symlinked `config.json`). Replace the link with a regular file in a private data directory before upgrading. Existing data paths owned by another user are not chmodded at startup; Specter logs a warning when it cannot restrict their permissions. #2755
+- Security: HWI bridge no longer trusts X-Forwarded-Host when deciding whether a request is same-origin. Behind a reverse proxy that rewrites the Host header, add your public Specter URL to the HWI bridge whitelist (or forward the original Host). Reported by EZO Labs Security (superbot-helper). #2760
+- Jade USB signing explicitly disables the previously unverified anti-exfil mode. This signing path does not provide nonce-exfiltration protection. Physical-device signing was not verified as part of that change. #2745
+- Older logs may contain sensitive RPC parameters or wallet import material. Treat existing logs as sensitive when sharing them; the new redaction does not sanitize historical logs. #2742
+
+### Security and authentication
+
+- Redact sensitive RPC data, wallet import documents, and RPC-password login diagnostics; create new logs with private permissions and restrict existing logs where possible. #2742
+- Increase login password hashing to PBKDF2-HMAC-SHA256 with 600,000 iterations. Upgrade legacy hashes after successful web or Basic API login, and reject empty passwords when enabling password-only authentication. #2743
+- Restrict owned JSON data files and backups, create new JSON files with private permissions, and preserve backup recovery after failed writes. Shared-volume permission failures warn rather than blocking startup. #2755
+- Add a security policy describing private vulnerability reporting. #2738
+
+### Wallets and transactions
+
+- Harden merging of externally signed PSBTs while retaining trusted local Core signing/finalization data; fix finalized Liquid PSET witness handling and accept the default sighash value. #2749
+- Preserve Taproot key-path and script-path signatures from external signers without accepting unrelated PSBT metadata or replacing existing signatures. #2753
+- Use Bitcoin Core's requested fee rate without re-scaling it from Specter's size estimate. Reject dust or negative single-output fee bumps before saving changes, and warn when the recipient amount is reduced. Liquid fee adjustment is unchanged. #2754
+- Deduct fee bumps from the actual change output and retain recipient-reduction warnings when reopening pending transactions. Keep pending PSBTs when explorer broadcasts fail or return a different transaction ID, and avoid reflecting explorer responses into HTML notifications. Fix change-descriptor derivation and OP_RETURN display. #2751
+- Fix blinded zero-value Liquid output removal and account for unconfirmed outputs when checking change-address availability. Clarify that Liquid multisig descriptor holders can read amounts and assets, and that backup ZIPs are unencrypted and contain privacy-sensitive descriptors and Liquid blinding keys. #2746
+- Preserve the original JSON read error during backup recovery without triggering a secondary logging error. #2726
+
+### Builds and maintenance
+
+- Build the Windows desktop installer natively on Windows, avoiding the Wine hang that prevented an installer for v2.3.0. Verify packaged repository metadata and daemon hashes, require every platform's artifacts before creating the draft release, and publish to PyPI only after the draft exists. #2736
+- Backfill the v2.3.0 GitHub release with its available artifacts and signed checksums; that older release still has no Windows desktop installer. #2737
+- Set a deterministic Python hash seed for Linux specterd builds. This addresses hash ordering, not full desktop-package reproducibility. #2740
+- Retry transient GitHub CDN failures during extension generation and avoid writing HTTP error pages into binary assets. #2741
 
 ## v2.3.0 November 06, 2026
 - Add backwards-compatible BIP-329 label import and export #2712 (Schnuartz AI)
