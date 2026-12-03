@@ -73,7 +73,7 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| Tests | `test.yml` | PR, push | pytest + Cypress + extension smoketest (3 jobs) |
+| Tests | `test.yml` | PR, push | pytest + Cypress + extension smoketest + non-blocking `flask-next` (4 jobs) |
 | Release | `release.yml` | Tag push `v*` | pip + specterd + Electron for Linux/Win/macOS + GPG-sign `SHA256SUMS` |
 | Black Linter | `zblack.yml` | PR, push | `psf/black@26.3.0` action pinned to Black 22.3.0, python-3.12 |
 | TOC Generator | `toc.yml` | Push | Auto-generates TOCs for `README.md`, `docs/faq.md`, `docs/development.md` |
@@ -87,10 +87,11 @@ All workflows use public GitHub-hosted runners (`ubuntu-latest` / `ubuntu-22.04`
 
 ### Test workflow — `test.yml`
 
-Three jobs on `ubuntu-22.04`:
+Four jobs on `ubuntu-22.04`:
 1. **`test`** — pytest with `--cov=cryptoadvance`, 45-min timeout. Installs system deps inline; no custom image. Caches bitcoind/elementsd via `actions/cache@v4` keyed on `runner.os × runner.arch × hash(pyproject.toml, install_noded.sh, bitcoin_SHA256SUMS, elements_SHA256SUMS)` with `save-always: true`.
 2. **`cypress`** — `./utils/test-cypress.sh --debug run` inside `ghcr.io/cryptoadvance/specter-desktop/cypress-python-jammy@sha256:<digest>`, 30-min timeout, `--shm-size=2g`.
 3. **`extension-smoketest`** — byte-compatible port of the old Cirrus smoketest, 15-min timeout.
+4. **`flask-next`** — non-blocking (`continue-on-error`, not required, skipped in merge queue). Installs the lock, overrides the Flask stack from `FLASK_NEXT` (Flask 3.1 / Werkzeug 3.1), runs pytest + an extension route smoketest. Preview for the Flask 3 upgrade (#2775); remove once the lock is on Flask 3.
 
 `tests/install_noded.sh` GPG-verifies upstream `SHA256SUMS.asc` and checks tarball SHA256 against the committed trust anchors on every run (cold cache AND cache hit).
 
