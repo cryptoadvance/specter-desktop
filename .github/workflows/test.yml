@@ -124,6 +124,7 @@ jobs:
         run: ./tests/install_noded.sh --debug --elements binary
 
       - name: Install Python dependencies (lock + Flask 3 overrides)
+        id: deps
         run: |
           pip install -r requirements.txt --require-hashes
           pip install -e ".[test]"
@@ -138,24 +139,61 @@ jobs:
         run: git fetch --no-tags https://github.com/cryptoadvance/specter-desktop.git refs/tags/v1.0.0:refs/tags/v1.0.0
 
       - name: Run pytest
+        id: pytest
         run: pytest -p no:cacheprovider
 
+      # Runs even if pytest failed, so both signals are collected.
       - name: Extension route smoketest
+        id: routes
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: |
           SPECTER_DATA_FOLDER=$(mktemp -d)
           export SPECTER_DATA_FOLDER
           python3 -m cryptoadvance.specter server --config DevelopmentConfig > specterd.log 2>&1 &
-          for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:25441/ && break; sleep 2; done
+          server_pid=$!
+          base=http://127.0.0.1:25441
+          for _ in $(seq 1 30); do curl -sf -o /dev/null "$base/" && break; sleep 2; done
+          # Redirects are NOT followed: each route must give exactly the
+          # expected response. A fresh data folder has auth.method=none and no
+          # wallets, so some pages can't render; for those we assert the exact
+          # redirect (blueprint mounted, no error) and report them as untested.
+          #   route | expected "<code> <redirect>" | why it can't render
+          routes="
+          /svc/devhelp/|200 |
+          /svc/notifications/|200 |
+          /svc/electrum/|200 |
+          /svc/stacktrack/|200 |
+          /svc/timelockrecovery/|200 |
+          /svc/spectrum/|200 |
+          /ext/faucet/|200 |
+          /svc/swan/|302 $base/settings/auth|needs a logged-in user with decrypted secret
+          /svc/liquidissuer/|302 $base/settings/auth|needs a logged-in user with decrypted secret
+          /ext/exfund/|302 $base/wallets/new_wallet/|needs a wallet
+          "
           failed=""
-          for p in /svc/devhelp/ /svc/notifications/ /svc/swan/ /svc/electrum/ /svc/stacktrack/ \
-                   /svc/timelockrecovery/ /svc/liquidissuer/ /svc/spectrum/ /ext/exfund/ /ext/faucet/; do
+          {
+            echo "### flask-next: extension routes"
+            echo "| route | expected | got | result |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          while IFS='|' read -r path want why; do
+            path=$(echo "$path" | xargs)
+            [ -z "$path" ] && continue
             # || true: on a dead server keep going so the log gets printed below
-            code=$(curl -s -o /dev/null -L -w '%{http_code}' "http://127.0.0.1:25441$p" || true)
-            echo "$code $p"
-            [ "$code" = "200" ] || failed="yes"
-          done
-          kill %1 || true
+            got=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$base$path" || true)
+            if [ "$got" != "$want" ]; then result="FAIL"; failed="yes"
+            elif [ -n "$why" ]; then result="untested: not rendered ($why)"
+            else result="rendered"; fi
+            echo "$path: expected '$want', got '$got' -> $result"
+            echo "| \`$path\` | \`$want\` | \`$got\` | $result |" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$routes"
+          kill "$server_pid" || true
           if grep -q Traceback specterd.log || [ -n "$failed" ]; then cat specterd.log; exit 1; fi
+
+      - name: Report outcomes
+        if: ${{ !cancelled() }}
+        run: |
+          echo "pytest: ${{ steps.pytest.outcome }}, extension routes: ${{ steps.routes.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   cypress:
     runs-on: ubuntu-22.04
