@@ -3,7 +3,7 @@ Click==8.1.7
 Flask==2.2.5
 # Flask 2.2.x test_client uses werkzeug.__version__, removed in Werkzeug 3.1.
 Werkzeug==3.0.6
-Flask-Babel==3.1.0
+Flask-Babel==4.0.0
 Flask-Cors==6.0.0
 Flask-Login==0.6.3
 Flask-RESTful==0.3.10
@@ -35,7 +35,7 @@ aioitertools==0.11.0
 cryptoadvance-liquidissuer==0.2.4
 specterext-exfund==0.1.7
 specterext-faucet==0.1.2
-cryptoadvance.spectrum==0.8.0
+cryptoadvance.spectrum==0.9.0
 specterext-stacktrack==0.3.0
 specterext-timelockrecovery==0.2.5
 
