@@ -95,8 +95,8 @@ jobs:
           pip install -r pyinstaller/requirements.txt
 
       - name: Build specterd
-        # Only the Linux specterd binary is covered by the reproducibility report;
-        # Windows/macOS artifacts need separate verification before changing their jobs.
+        # Linux has been verified reproducible with this seed; Windows now uses
+        # the same seed but still needs independent binary verification.
         env:
           PYTHONHASHSEED: '0'
         run: |
@@ -158,6 +158,10 @@ jobs:
 
       - name: Build specterd
         shell: bash
+        # Match the Linux build's deterministic hash seed; PE and zip timestamps
+        # still require separate Windows reproducibility verification.
+        env:
+          PYTHONHASHSEED: '0'
         run: |
           source .buildenv/Scripts/activate
           VERSION=${GITHUB_REF#refs/tags/}
