@@ -1,0 +1,92 @@
+name: Verify Windows specterd builds
+
+# Build twice from the same commit, with no tag, release, or publishing token.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/verify-windows-specterd.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: '3.10'
+
+jobs:
+  build-windows:
+    name: Windows build ${{ matrix.copy }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install and build
+        shell: bash
+        run: |
+          pip install virtualenv
+          virtualenv --python=python${{ env.PYTHON_VERSION }} .buildenv
+          source .buildenv/Scripts/activate
+          pip install colorama
+          pip install -r requirements.txt --require-hashes
+          pip install -e ".[test]"
+          pip install build==0.10.0
+          python -m build
+          pip install ./dist/cryptoadvance_specter-*.whl
+
+      - name: Install PyInstaller requirements
+        shell: bash
+        run: |
+          source .buildenv/Scripts/activate
+          cd pyinstaller
+          pip install -r requirements.txt
+
+      - name: Build specterd
+        shell: bash
+        env:
+          PYTHONHASHSEED: '0'
+        run: |
+          source .buildenv/Scripts/activate
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
+          echo "0.0.0-test" > pyinstaller/version.txt
+          cd pyinstaller
+          pyinstaller specterd.spec
+
+      - name: Package and record hashes
+        shell: bash
+        run: |
+          mkdir -p release
+          cd pyinstaller/dist
+          7z a -mtm=off -mtc=off -mta=off ../../release/specterd-win64.zip specterd.exe
+          cd ../..
+          sha256sum pyinstaller/dist/specterd.exe release/specterd-win64.zip > release/SHA256SUMS
+          git rev-parse HEAD > release/COMMIT
+          python - <<'PY' > release/ZIP-ENTRIES.txt
+          from zipfile import ZipFile
+          with ZipFile('release/specterd-win64.zip') as archive:
+              for info in archive.infolist():
+                  print(info.filename, info.date_time, info.CRC, info.file_size)
+          PY
+
+      - name: Save independent build for comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: specterd-windows-copy-${{ matrix.copy }}
+          path: |
+            release/specterd-win64.zip
+            release/SHA256SUMS
+            release/COMMIT
+            release/ZIP-ENTRIES.txt
+          retention-days: 7
+          if-no-files-found: error
