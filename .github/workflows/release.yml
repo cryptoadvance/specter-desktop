@@ -158,12 +158,14 @@ jobs:
 
       - name: Build specterd
         shell: bash
-        # Match the Linux build's deterministic hash seed; PE and zip timestamps
-        # still require separate Windows reproducibility verification.
+        # PyInstaller 6.11.1 uses SOURCE_DATE_EPOCH for the PE build timestamp.
+        # The commit time is stable across independent builds of the same source.
         env:
           PYTHONHASHSEED: '0'
         run: |
           source .buildenv/Scripts/activate
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          test "$SOURCE_DATE_EPOCH" -gt 0
           VERSION=${GITHUB_REF#refs/tags/}
           echo "$VERSION" > pyinstaller/version.txt
           cd pyinstaller
@@ -176,7 +178,8 @@ jobs:
           VERSION=${GITHUB_REF#refs/tags/}
           mkdir -p release
           cd pyinstaller/dist
-          7z a ../../release/specterd-${VERSION}-win64.zip specterd.exe
+          # 7-Zip otherwise stores the freshly built exe's varying file times.
+          7z a -mtm=off -mtc=off -mta=off ../../release/specterd-${VERSION}-win64.zip specterd.exe
           cd ../..
 
       - name: Upload artifact
