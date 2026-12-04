@@ -158,6 +158,20 @@ def test_liquid_trusted_merge_keeps_core_filled_utxo():
     assert psbt.psbt.inputs[0].utxo.value == 1000
 
 
+def test_liquid_untrusted_partial_signature_survives_pset_roundtrip():
+    """An external Liquid signer's PSET must retain its signature after merge."""
+    pending = liquid_pending()
+    incoming = PSET.parse(pending.psbt.serialize())
+    pub = ec.PrivateKey(b"\x01" * 32).get_public_key()
+    incoming.inputs[0].partial_sigs[pub] = b"test-signature"
+
+    pending.update(str(incoming))
+    serialized = pending.psbt.serialize()
+    restored = PSET.parse(serialized)
+    assert restored.inputs[0].partial_sigs[pub] == b"test-signature"
+    assert [out.value for out in restored.outputs] == [900, 100]
+
+
 def test_liquid_untrusted_merge_rejects_final_fields():
     psbt = liquid_pending()
     incoming = PSET.parse(psbt.psbt.serialize())
