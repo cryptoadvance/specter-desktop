@@ -2,7 +2,7 @@
 
 import pytest
 from embit import ec
-from embit.psbt import PSBT, DerivationPath
+from embit.psbt import PSBT, PSBTError, DerivationPath
 from embit.script import Script, Witness
 from embit.transaction import Transaction, TransactionInput, TransactionOutput
 
@@ -38,6 +38,10 @@ def test_merge_keeps_taproot_key_path_signature_in_its_own_input():
     signature = b"\x11" * 64
     incoming.inputs[1].unknown[TAPROOT_KEY_SIG] = signature
 
+    # embit 0.8.0 still parses PSBT_IN_TAP_KEY_SIG (0x13) into unknown.
+    parsed = PSBT.parse(incoming.serialize())
+    assert parsed.inputs[1].unknown[TAPROOT_KEY_SIG] == signature
+
     stored.update(str(incoming))
 
     assert stored.psbt.inputs[1].unknown[TAPROOT_KEY_SIG] == signature
@@ -50,12 +54,18 @@ def test_merge_keeps_taproot_key_path_signature_in_its_own_input():
 def test_merge_keeps_taproot_script_path_signature():
     stored = pending()
     incoming = PSBT.parse(stored.psbt.serialize())
-    key = TAPROOT_SCRIPT_SIG + b"\x04" * 32 + b"\x05" * 32
+    pub = ec.PublicKey.from_xonly(
+        ec.PrivateKey(b"\x01" * 32).get_public_key().xonly()
+    )
+    leaf = b"\x05" * 32
+    key = TAPROOT_SCRIPT_SIG + pub.xonly() + leaf
     incoming.inputs[0].unknown[key] = b"\x12" * 65
 
     stored.update(str(incoming))
 
-    assert stored.psbt.inputs[0].unknown[key] == b"\x12" * 65
+    assert stored.psbt.inputs[0].taproot_sigs[(pub, leaf)] == b"\x12" * 65
+    reopened = PSBT.parse(stored.psbt.serialize())
+    assert reopened.inputs[0].taproot_sigs[(pub, leaf)] == b"\x12" * 65
 
 
 def test_merge_keeps_taproot_signature_with_sighash_byte():
@@ -154,10 +164,12 @@ def test_merge_taproot_signature_with_sighash_default():
 
 
 @pytest.mark.parametrize("length", [0, 32, 63, 66])
-def test_merge_ignores_malformed_taproot_script_key(length):
+def test_merge_rejects_malformed_taproot_script_key(length):
     stored = pending()
     incoming = PSBT.parse(stored.psbt.serialize())
     key = TAPROOT_SCRIPT_SIG + b"\x04" * length
     incoming.inputs[0].unknown[key] = b"\x11" * 64
-    stored.update(str(incoming))
+    # embit 0.8.0 rejects malformed script-path fields before Specter's merge.
+    with pytest.raises(PSBTError, match="Invalid key length"):
+        stored.update(str(incoming))
     assert key not in stored.psbt.inputs[0].unknown
