@@ -65,13 +65,17 @@ class BitcoinCore(Device):
 
     def taproot_available(self, rpc):
         try:
-            # currently only master branch supports tr() descriptors
-            # TODO: replace to 220000
             core_version = rpc.getnetworkinfo().get("version", 0)
-            info = rpc.getblockchaininfo()
-            taproot_active = (core_version >= 219900) and (
-                info.get("softforks", {}).get("taproot", {}).get("active", False)
-            )
+            if core_version >= 240000:
+                # Core 24 moved softfork status from getblockchaininfo.softforks
+                # to the getdeploymentinfo RPC's deployments field.
+                deployments = rpc.getdeploymentinfo().get("deployments", {})
+                taproot_active = deployments.get("taproot", {}).get("active", False)
+            else:
+                softforks = rpc.getblockchaininfo().get("softforks", {})
+                taproot_active = (core_version >= 219900) and softforks.get(
+                    "taproot", {}
+                ).get("active", False)
             taproot_support = self.use_descriptors(rpc) and taproot_active
             self.taproot_support = taproot_support
             return taproot_support
@@ -90,12 +94,13 @@ class BitcoinCore(Device):
         testnet,
         keys_range=[0, 1000],
         keys_purposes=[],
+        legacy=False,
     ):
         if type(keys_range[0]) == str:
             keys_range[0] = int(keys_range[0])
         if type(keys_range[1]) == str:
             keys_range[1] = int(keys_range[1])
-        root = mnemonic_to_root(mnemonic, passphrase)
+        root = mnemonic_to_root(mnemonic, passphrase, legacy=legacy)
         network = networks.NETWORKS["test" if testnet else "main"]
         root.version = network["xprv"]
         xprv = root.to_base58()
@@ -294,6 +299,7 @@ class BitcoinCoreWatchOnly(BitcoinCore):
         testnet,
         keys_range=[0, 1000],
         keys_purposes=[],
+        legacy=False,
     ):
         # Convert the watch-only wallet to a hot wallet then fix up its internal attrs to
         # match.
@@ -306,6 +312,7 @@ class BitcoinCoreWatchOnly(BitcoinCore):
             testnet,
             keys_range,
             keys_purposes,
+            legacy=legacy,
         )
 
         # Change type (also triggers write to file)

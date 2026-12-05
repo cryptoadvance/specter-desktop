@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 import pkgutil
 from pkgutil import iter_modules
+import re
 import sys
 from typing import List
 from .common import camelcase2snake_case
 from ..specter_error import SpecterError, SpecterInternalException
-from .shell import grep
 
 from .reflection_fs import detect_extension_style_in_cwd, search_dirs_in_path
 
@@ -83,26 +83,36 @@ def get_package_dir_for_subclasses_of(clazz):
 # --------------- static discovery ------------------------------
 
 
-def get_classlist_of_type_clazz_from_modulelist(clazz, modulelist):
+def get_classlist_of_type_clazz_from_modulelist(clazz, modulelist, skip_missing=False):
     """A helper method converting a List of modules as described in config.py
     into a List of classes. In order to make that more util-like, you
-    have to pass the the class you're searching for in the modules
+    have to pass the the class you're searching for in the modules.
+
+    If skip_missing=True, modules that are not installed will be skipped
+    with a warning instead of raising an error. Modules that exist but
+    have broken internal imports will still raise.
     """
     class_list = []
     for fq_module_name in modulelist:
         try:
             module = import_module(fq_module_name)
         except ModuleNotFoundError as e:
-            # ToDo: make it somehow clear where specific extensions are coming from: external or within same repo
-            raise SpecterError(
-                f"""
-                Module {fq_module_name}  could not be found. This could have these reasons:
-                * You might have forgot to: 
-                    pip3 install yourPackage
-                * You're trying to start the ProductionConfig in a Development Environment. 
-                    If you checked out the specter-Sourcecode, you should start specter like this:
-                    python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug"""
-            )
+            # Only skip if the missing module is the one we're trying to import
+            # (i.e. it's not installed). If an installed module has a broken
+            # internal import, re-raise so it fails loudly.
+            if (
+                skip_missing
+                and e.name
+                and (
+                    fq_module_name == e.name or fq_module_name.startswith(e.name + ".")
+                )
+            ):
+                logger.warning(
+                    f"Skipping module {fq_module_name}: not found ({e}). "
+                    f"Install it with: pip3 install <package-name>"
+                )
+                continue
+            raise
         logger.debug(f"Imported {fq_module_name}")
         for attribute_name in dir(module):
             attribute = getattr(module, attribute_name)
@@ -120,6 +130,29 @@ def get_classlist_of_type_clazz_from_modulelist(clazz, modulelist):
     return class_list
 
 
+def is_specter_desktop_project(cwd=".") -> bool:
+    """Whether cwd is the specter-desktop project itself rather than an
+    extension-project. Detected via the project-name in the pyproject.toml.
+    Hmm, a bit hackish but we don't want to depend on toml-parsing libs.
+    """
+    try:
+        with open(Path(cwd, "pyproject.toml")) as pyproject_file:
+            for line in pyproject_file:
+                line = line.strip().replace(" ", "").replace("'", "").replace('"', "")
+                if not line.startswith("name="):
+                    continue
+                # PEP 503: ".", "-" and "_" are equivalent in project-names, so
+                # "cryptoadvance.specter" and "cryptoadvance_specter" are the same
+                name = re.sub(r"[-_.]+", "-", line[len("name=") :]).lower()
+                if name == "cryptoadvance-specter":
+                    return True
+    except FileNotFoundError:
+        # Expected for adhoc-style extension-projects: those have no
+        # pyproject.toml at all and are therefore not specter-desktop
+        pass
+    return False
+
+
 def get_subclasses_for_clazz_in_cwd(clazz, cwd=".") -> List[type]:
     """Returns all subclasses of class clazz located in the CWD if the cwd
     is not a specter-desktop dev-env-kind-of-dir or contains any .py-file
@@ -130,37 +163,26 @@ def get_subclasses_for_clazz_in_cwd(clazz, cwd=".") -> List[type]:
         return []
 
     # if not testing but in a folder which looks like specter-desktop/src --> No dynamic extensions
-    if "PYTEST_CURRENT_TEST" not in os.environ:
-        # Hmm, a bit hackish but if the pyproject.toml specifies cryptoadvance.specter as a name and
-        # we don't need to depend on toml-parsing libs, that should be ok.
-        try:
-            found, line = grep("./pyproject.toml", 'name = "cryptoadvance.specter"')
-            if found:
-                return []
-            if line:
-                line = line.replace(" ", "").replace("'", "").replace('"', "")
-            if line == "name=cryptoadvance.specter":
-                return []
-        except FileNotFoundError:
-            pass
+    if "PYTEST_CURRENT_TEST" not in os.environ and is_specter_desktop_project(cwd):
+        return []
 
-    # Depending on the style we either add "." or "./src" to the searchpath
+    # Depending on the style we either add cwd or cwd/src to the searchpath
 
-    extension_style = detect_extension_style_in_cwd()
+    extension_style = detect_extension_style_in_cwd(cwd)
     # raise Exception(extension_style)
     if extension_style == "adhoc":
-        package_dirs.append(Path("."))
+        package_dirs.append(Path(cwd))
     elif extension_style == "publish-ready":
-        package_dirs.extend(search_dirs_in_path(Path("./src")))
+        package_dirs.extend(search_dirs_in_path(Path(cwd, "src")))
     elif extension_style == "specter-desktop":
         if "PYTEST_CURRENT_TEST" in os.environ:
             # I admit, ugly hack
             logger.info("We're in testing mode. Adding CWD to searchpath")
-            package_dirs.append(Path("./src"))
+            package_dirs.append(Path(cwd, "src"))
         else:
             raise Exception(
                 f"""
-                We checked before that we're not in the specter-desktop home 
+                We checked before that we're not in the specter-desktop home
                 directory but now the extension-style is 'specter-desktop' ?!
                 This should not happen!
             """
@@ -183,7 +205,7 @@ def get_subclasses_for_clazz(
     logger.info(
         f"Collecting subclasses of {clazz.__name__} in {' '.join([ str(dir) for dir in package_dirs]) }..."
     )
-    for (importer, module_name, is_pkg) in iter_modules(
+    for importer, module_name, is_pkg in iter_modules(
         [str(dir) for dir in package_dirs]
     ):  # import the module and iterate through its attributes
         # skip known redherrings
