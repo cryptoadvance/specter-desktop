@@ -13,7 +13,7 @@ from requests.exceptions import ConnectionError
 from cryptoadvance.specter.devices.bitcoin_core import BitcoinCore, BitcoinCoreWatchOnly
 from cryptoadvance.specter.devices.elements_core import ElementsCore
 
-from .helpers import deep_update, is_liquid, is_testnet
+from .helpers import deep_update, is_liquid, is_testnet, validate_network_for_chain
 from .liquid.rpc import LiquidRPC
 from .persistence import PersistentObject, write_node
 from .rpc import (
@@ -220,7 +220,21 @@ class AbstractNode(NonExistingNode):
     def network_parameters(self):
         """Uses an RPC call since AbstractNode has no cache"""
         if self.is_running:
-            return get_network(self.chain)
+            chain_value = self.chain
+            network_params = get_network(chain_value)
+            # Validate network parameters match the chain
+            is_valid, error_msg = validate_network_for_chain(
+                chain_value, network_params
+            )
+            if not is_valid:
+                logger.warning(
+                    f"Unsupported chain '{chain_value}' detected. {error_msg} "
+                    "Wallet operations may fail with this chain configuration."
+                )
+                # Never offer mainnet derivation paths for an unsupported node.
+                raise SpecterError(error_msg)
+            return network_params
+        # Default to 'main' when node is not running - safe, stable fallback
         return get_network("main")
 
     def check_blockheight(self):
@@ -542,7 +556,22 @@ class Node(AbstractNode):
                 )
                 if self._info["utxorescan"] is None:
                     self.utxorescanwallet = None
-                self._network_parameters = get_network(self.chain)
+                # Get and validate network parameters
+                chain_value = self.chain
+                network_params = get_network(chain_value)
+                is_valid, error_msg = validate_network_for_chain(
+                    chain_value, network_params
+                )
+                if not is_valid:
+                    logger.warning(
+                        f"Unsupported chain '{chain_value}' detected. {error_msg} "
+                        "Node info will display but wallet operations will fail."
+                    )
+                    # Keep node info available (it displays the RPC chain), but
+                    # reject uses of network parameters such as device derivation.
+                    self._network_parameters = None
+                else:
+                    self._network_parameters = network_params
                 self._is_running = True
             except BrokenCoreConnectionException:
                 self._mark_node_as_broken()
@@ -709,10 +738,14 @@ class Node(AbstractNode):
     @property
     def network_parameters(self):
         try:
-            return self._network_parameters
-        except Exception as e:
-            logger.exception(e)
+            params = self._network_parameters
+        except AttributeError:
             return get_network("main")
+        if params is None and self.is_running:
+            raise SpecterError(
+                validate_network_for_chain(self.chain, get_network(self.chain))[1]
+            )
+        return params
 
     @property
     def bitcoin_core_version(self):

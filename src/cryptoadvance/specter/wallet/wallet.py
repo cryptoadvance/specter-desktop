@@ -23,7 +23,7 @@ from cryptoadvance.specter.commands.utxo_scanner import UtxoScanner
 from cryptoadvance.specter.rpc import RpcError
 
 from ..device import Device
-from ..helpers import get_address_from_dict
+from ..helpers import validate_network_for_chain
 from ..key import Key
 from ..persistence import (
     delete_file,
@@ -240,7 +240,15 @@ class Wallet(AbstractWallet):
     @property
     def network(self) -> dict:
         """Dictionary with network constants"""
-        return get_network(self.chain)
+        chain_value = self.chain
+        network_params = get_network(chain_value)
+
+        # Validate that the network params match the chain
+        is_valid, error_msg = validate_network_for_chain(chain_value, network_params)
+        if not is_valid:
+            raise SpecterError(error_msg)
+
+        return network_params
 
     @classmethod
     def construct_descriptor(cls, sigs_required, key_type, keys, devices) -> Descriptor:
@@ -419,9 +427,11 @@ class Wallet(AbstractWallet):
         return cls(
             name,
             alias,
-            "{} of {} {}".format(sigs_required, len(keys), purposes[key_type])
-            if len(keys) > 1
-            else purposes[key_type],
+            (
+                "{} of {} {}".format(sigs_required, len(keys), purposes[key_type])
+                if len(keys) > 1
+                else purposes[key_type]
+            ),
             addrtypes[key_type],
             "",
             -1,
@@ -741,7 +751,8 @@ class Wallet(AbstractWallet):
 
     def check_unused(self):
         """Check current receive address is unused and get new if needed
-        Used means: the given address having a non-zero amount received in transactions with zero confirmations."""
+        Used means: the given address having a non-zero amount received in transactions with zero confirmations.
+        """
         addr = self.address
         try:
             while self.rpc.getreceivedbyaddress(addr, 0) != 0:
@@ -1581,9 +1592,11 @@ class Wallet(AbstractWallet):
         MAX_BLOCKHEIGHT = 999999999999  # Replace before we reach this height
         first_tx = sorted(
             self._transactions.values(),
-            key=lambda tx: tx.get("blockheight", None)
-            if tx.get("blockheight", None)
-            else MAX_BLOCKHEIGHT,
+            key=lambda tx: (
+                tx.get("blockheight", None)
+                if tx.get("blockheight", None)
+                else MAX_BLOCKHEIGHT
+            ),
         )
         first_tx_blockheight = (
             first_tx[0].get("blockheight", None) if first_tx else None
