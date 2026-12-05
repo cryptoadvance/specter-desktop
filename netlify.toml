@@ -1,0 +1,10 @@
+# Netlify docs build (specter-desktop-docs, mkdocs via utils/mkdocs-wrapper.sh).
+# Build command and publish dir live in the Netlify UI; only the Python
+# version is pinned here so it is versioned with the repo.
+#
+# Python 3.8 (old UI setting) no longer installs: Netlify's mise requires
+# GitHub artifact attestations, which python@3.8.20 builds lack.
+# 3.10 matches the project's pinned Python (requirements.txt is installed
+# automatically by Netlify from the repo root).
+[build.environment]
+  PYTHON_VERSION = "3.10"
