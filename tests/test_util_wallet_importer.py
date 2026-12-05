@@ -3,6 +3,9 @@ import logging
 import pytest
 import time
 
+from embit.descriptor import Descriptor as EmbitDescriptor
+from embit.descriptor.checksum import add_checksum, checksum
+
 from cryptoadvance.specter.key import Key
 from cryptoadvance.specter.managers.device_manager import DeviceManager
 from cryptoadvance.specter.specter_error import SpecterError
@@ -73,6 +76,42 @@ def test_WalletImporter_parse_wallet_data_import():
     assert cosigners_types[0]["label"] == "MyColdcard"
     assert cosigners_types[1]["type"] == "trezor"
     assert cosigners_types[1]["label"] == "MyTestTrezor"
+
+
+def test_embit_080_bip389_multisig_branches_and_checksums():
+    """The library can parse BIP 389, but import must select receive explicitly.
+
+    This is library-level coverage only: #2534/#2759 own Specter's export/import
+    integration. Never rely on Descriptor.from_string to validate the checksum.
+    """
+    old = json.loads(wallet_coldcardtrezor_json)["descriptor"]
+    receive_body, receive_checksum = old.rsplit("#", 1)
+    assert checksum(receive_body) == receive_checksum
+    combined = add_checksum(receive_body.replace("/0/*", "/<0;1>/*"))
+    body, supplied_checksum = combined.rsplit("#", 1)
+    assert body.count("/<0;1>/*") == 2
+    assert checksum(body) == supplied_checksum
+
+    descriptor = EmbitDescriptor.from_string(combined)
+    assert descriptor.num_branches == 2
+    assert descriptor.to_string().count("/<0;1>/*") == 2
+    for index in (0, 1):
+        branch = descriptor.branch(index)
+        assert branch.num_branches == 1
+        assert all(
+            key.allowed_derivation.indexes == [index, None] for key in branch.keys
+        )
+        assert (
+            EmbitDescriptor.from_string(add_checksum(branch.to_string())).num_branches
+            == 1
+        )
+    assert add_checksum(descriptor.branch(0).to_string()) == old
+
+    # embit's parser accepts a bad trailing checksum; validate before any
+    # receive-branch conversion (and recalculate after conversion).
+    tampered = combined[:-1] + ("q" if combined[-1] != "q" else "p")
+    assert checksum(tampered.rsplit("#", 1)[0]) != tampered.rsplit("#", 1)[1]
+    assert EmbitDescriptor.from_string(tampered).num_branches == 2
 
 
 @patch("cryptoadvance.specter.util.wallet_importer.flash", print)
