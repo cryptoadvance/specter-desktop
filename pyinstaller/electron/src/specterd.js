@@ -9,7 +9,7 @@ const {
   executeJavaScript,
 } = require('./uiHelpers')
 const { logger } = require('./logging')
-const { spawn } = require('child_process')
+const { spawn, exec } = require('child_process')
 const { URL } = require('url')
 
 function checkSpecterd(logs, specterdStarted) {
