@@ -1,5 +1,26 @@
 # Release Notes
 
+## v2.5.0 (unreleased)
+
+This release moves Specter onto Flask 3, updates the desktop app to Electron 42, and stops wallets on unsupported chains such as testnet4 from generating wrong addresses.
+
+### Upgrade notes
+
+- Specter now runs on Flask 3.1.3 and Werkzeug 3.1.9, with Flask-Babel 4.0.0 and Flask-SQLAlchemy 3.0.5 (via spectrum 0.9.0). Third-party extensions that pin `Flask<3`, use Flask-Babel 3.x or pass `current_app` to `db.init_app` must be updated. Bundled extensions are covered. #2775 #2777 #2778 #2781
+- Wallets on a chain embit does not support (for example `testnet4` from Bitcoin Core 28+) now fail with a clear error instead of generating Liquid-style `ert1…` addresses that Bitcoin Core rejects. The node page logs a warning and falls back to mainnet display parameters. #2537
+
+### Security
+
+- Bump `cryptography` to 50.0.2 and `pyopenssl` to 26.4.0 (GHSA-g6cj-pr64-35w5). #2776 #2783
+- Werkzeug 3.1.9 fixes the `safe_join()` Windows device-name issue. #2781
+- Bump Electron from 39.8.10 to 42.11.16 in the desktop app. #2724
+
+### Builds and maintenance
+
+- Windows specterd builds use a fixed Python hash seed and normalized PE and ZIP timestamps, toward reproducible builds (#2767). Windows reproducibility is not yet confirmed. #2768 #2771
+- Pin Python 3.10 for the Netlify docs build. #2785
+- Dependabot bumps for certifi, pyjwt, urllib3, semver, brace-expansion, cross-spawn, websocket-driver, source-map-js, postcss-selector-parser, glob and rimraf. #2719 #2720 #2723 #2731 #2762 #2763 #2764 #2765 #2766 #2769 #2770 #2784
+
 ## v2.4.0 November 30, 2026
 
 This release restores the Windows desktop installer and includes security hardening, wallet recovery compatibility changes, and Bitcoin and Liquid transaction fixes since v2.3.0.
