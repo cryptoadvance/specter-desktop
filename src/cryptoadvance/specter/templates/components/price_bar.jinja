@@ -78,30 +78,30 @@
                     <fieldset class="floating-wrapper"> 
                         <select class="floating-input peer" name="price_provider" id="price_provider" onchange="providerChanged()">
                             <option data-currency-type="usd" value="bitstamp_usd" {% if specter.price_provider == 'bitstamp' %}selected{% endif %}>Bitstamp USD</option>
-                            <option data-currency-type="usd" value="coindesk_usd" {% if specter.price_provider == 'coindesk' %}selected{% endif %}>Coindesk USD</option>
+                            <option data-currency-type="usd" value="coinbase_usd" {% if specter.price_provider in ['coinbase_usd', 'coindesk_usd'] %}selected{% endif %}>Coinbase USD</option>
                             <option data-currency-type="usd" value="spotbit_bitstamp_usd" {% if specter.price_provider == 'spotbit_bitstamp_usd' %}selected{% endif %}>Spotbit Bitstamp (Tor) USD</option>
                             <option data-currency-type="usd" value="spotbit_gemini_usd" {% if specter.price_provider == 'spotbit_gemini_usd' %}selected{% endif %}>Spotbit Gemini (Tor) USD</option>
                             <option data-currency-type="eur" value="bitstamp_eur" {% if specter.price_provider == 'bitstamp_eur' %}selected{% endif %}>Bitstamp EUR</option>
-                            <option data-currency-type="eur" value="coindesk_eur" {% if specter.price_provider == 'coindesk_eur' %}selected{% endif %}>Coindesk EUR</option>
+                            <option data-currency-type="eur" value="coinbase_eur" {% if specter.price_provider in ['coinbase_eur', 'coindesk_eur'] %}selected{% endif %}>Coinbase EUR</option>
                             <option data-currency-type="eur" value="spotbit_bitstamp_eur" {% if specter.price_provider == 'spotbit_bitstamp_eur' %}selected{% endif %}>Spotbit Bitstamp (Tor) EUR</option>
                             <option data-currency-type="eur" value="spotbit_gemini_eur" {% if specter.price_provider == 'spotbit_gemini_eur' %}selected{% endif %}>Spotbit Gemini (Tor) EUR</option>
                             <option data-currency-type="gbp" value="bitstamp_gbp" {% if specter.price_provider == 'bitstamp_gbp' %}selected{% endif %}>Bitstamp GBP</option>
-                            <option data-currency-type="gbp" value="coindesk_gbp" {% if specter.price_provider == 'coindesk_gbp' %}selected{% endif %}>Coindesk GBP</option>
+                            <option data-currency-type="gbp" value="coinbase_gbp" {% if specter.price_provider in ['coinbase_gbp', 'coindesk_gbp'] %}selected{% endif %}>Coinbase GBP</option>
                             <option data-currency-type="gbp" value="spotbit_bitstamp_gbp" {% if specter.price_provider == 'spotbit_bitstamp_gbp' %}selected{% endif %}>Spotbit Bitstamp (Tor) GBP</option>
                             <option data-currency-type="gbp" value="spotbit_gemini_gbp" {% if specter.price_provider == 'spotbit_gemini_gbp' %}selected{% endif %}>Spotbit Gemini (Tor) GBP</option>
-                            <option data-currency-type="chf" value="coindesk_chf" {% if specter.price_provider == 'coindesk_chf' %}selected{% endif %}>Coindesk CHF</option>
-                            <option data-currency-type="jpy" value="coindesk_jpy" {% if specter.price_provider == 'coindesk_jpy' %}selected{% endif %}>Coindesk JPY</option>
-                            <option data-currency-type="aud" value="coindesk_aud" {% if specter.price_provider == 'coindesk_aud' %}selected{% endif %}>Coindesk AUD</option>
-                            <option data-currency-type="cad" value="coindesk_cad" {% if specter.price_provider == 'coindesk_cad' %}selected{% endif %}>Coindesk CAD</option>
-                            <option data-currency-type="nzd" value="coindesk_nzd" {% if specter.price_provider == 'coindesk_nzd' %}selected{% endif %}>Coindesk NZD</option>
-                            <option data-currency-type="hkd" value="coindesk_hkd" {% if specter.price_provider == 'coindesk_hkd' %}selected{% endif %}>Coindesk HKD</option>
-                            <option data-currency-type="rub" value="coindesk_rub" {% if specter.price_provider == 'coindesk_rub' %}selected{% endif %}>Coindesk RUB</option>
-                            <option data-currency-type="ils" value="coindesk_ils" {% if specter.price_provider == 'coindesk_ils' %}selected{% endif %}>Coindesk NIS</option>
-                            <option data-currency-type="jod" value="coindesk_jod" {% if specter.price_provider == 'coindesk_jod' %}selected{% endif %}>Coindesk JOD</option>
-                            <option data-currency-type="twd" value="coindesk_twd" {% if specter.price_provider == 'coindesk_twd' %}selected{% endif %}>Coindesk TWD</option>
-                            <option data-currency-type="brl" value="coindesk_brl" {% if specter.price_provider == 'coindesk_brl' %}selected{% endif %}>Coindesk BRL</option>
-                            <option data-currency-type="xau" value="coindesk_xau" {% if specter.price_provider == 'coindesk_xau' %}selected{% endif %}>Coindesk Gold</option>
-                            <option data-currency-type="xag" value="coindesk_xag" {% if specter.price_provider == 'coindesk_xag' %}selected{% endif %}>Coindesk Silver</option>
+                            <option data-currency-type="chf" value="coinbase_chf" {% if specter.price_provider in ['coinbase_chf', 'coindesk_chf'] %}selected{% endif %}>Coinbase CHF</option>
+                            <option data-currency-type="jpy" value="coinbase_jpy" {% if specter.price_provider in ['coinbase_jpy', 'coindesk_jpy'] %}selected{% endif %}>Coinbase JPY</option>
+                            <option data-currency-type="aud" value="coinbase_aud" {% if specter.price_provider in ['coinbase_aud', 'coindesk_aud'] %}selected{% endif %}>Coinbase AUD</option>
+                            <option data-currency-type="cad" value="coinbase_cad" {% if specter.price_provider in ['coinbase_cad', 'coindesk_cad'] %}selected{% endif %}>Coinbase CAD</option>
+                            <option data-currency-type="nzd" value="coinbase_nzd" {% if specter.price_provider in ['coinbase_nzd', 'coindesk_nzd'] %}selected{% endif %}>Coinbase NZD</option>
+                            <option data-currency-type="hkd" value="coinbase_hkd" {% if specter.price_provider in ['coinbase_hkd', 'coindesk_hkd'] %}selected{% endif %}>Coinbase HKD</option>
+                            <option data-currency-type="rub" value="coinbase_rub" {% if specter.price_provider in ['coinbase_rub', 'coindesk_rub'] %}selected{% endif %}>Coinbase RUB</option>
+                            <option data-currency-type="ils" value="coinbase_ils" {% if specter.price_provider in ['coinbase_ils', 'coindesk_ils'] %}selected{% endif %}>Coinbase NIS</option>
+                            <option data-currency-type="jod" value="coinbase_jod" {% if specter.price_provider in ['coinbase_jod', 'coindesk_jod'] %}selected{% endif %}>Coinbase JOD</option>
+                            <option data-currency-type="twd" value="coinbase_twd" {% if specter.price_provider in ['coinbase_twd', 'coindesk_twd'] %}selected{% endif %}>Coinbase TWD</option>
+                            <option data-currency-type="brl" value="coinbase_brl" {% if specter.price_provider in ['coinbase_brl', 'coindesk_brl'] %}selected{% endif %}>Coinbase BRL</option>
+                            <option data-currency-type="xau" value="coinbase_xau" {% if specter.price_provider in ['coinbase_xau', 'coindesk_xau'] %}selected{% endif %}>Coinbase Gold</option>
+                            <option data-currency-type="xag" value="coinbase_xag" {% if specter.price_provider in ['coinbase_xag', 'coindesk_xag'] %}selected{% endif %}>Coinbase Silver</option>
                         </select>
                         <label class="floating-label">Provider</label>
                     </fieldset>
@@ -225,8 +225,8 @@
 
         function providerChanged() {
             let provider = document.getElementById('price_provider').value
-            // For EUR etc. provider looks like this: coindesk_eur
-            if (provider.startsWith("coindesk")) {
+            // For EUR etc. provider looks like this: coinbase_eur
+            if (provider.startsWith("coinbase")) {
                 document.getElementById('providerwarning').classList.remove("hidden")
             } else {
                 document.getElementById('providerwarning').classList.add("hidden")
