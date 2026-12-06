@@ -118,13 +118,11 @@ def test_get_price_at():
         # Bitstamp ticker endpoint
         if "bitstamp.net/api/v2/ticker" in url:
             response.json.return_value = {"last": "45000.50"}
-        # Coindesk currentprice endpoint
-        elif "api.coindesk.com/v1/bpi/currentprice" in url:
-            currency_code = url.split("/")[-1].replace(".json", "")
+        # Coinbase spot price endpoint
+        elif "api.coinbase.com/v2/prices/BTC-" in url:
+            currency_code = url.split("/")[-2].split("-")[1]
             response.json.return_value = {
-                "bpi": {
-                    currency_code: {"rate_float": 45000.50}
-                }
+                "data": {"amount": "45000.50", "base": "BTC", "currency": currency_code}
             }
         else:
             response.json.return_value = {}
@@ -138,7 +136,7 @@ def test_get_price_at():
         assert float(mytuple[0])
         assert mytuple[1] == "€"
 
-    # Now test them all for bitstamp and coindesk (skip spotbit as it requires Tor)
+    # Now test them all for bitstamp and coinbase (skip spotbit as it requires Tor)
     for currency in currency_mapping.keys():
         for exchange in currency_mapping[currency]["support"]:
             if exchange.startswith("spotbit_"):
@@ -192,10 +190,10 @@ def test_get_price_at_errorhandling():
         get_price_at(specter_mock)
     assert "Cannot parse exchange_currency: bitstamp" in str(se.value)
 
-    specter_mock.price_provider = f"coindesk_usd"
+    specter_mock.price_provider = f"coinbase_usd"
     with pytest.raises(SpecterError) as se:
         get_price_at(specter_mock, "someOtherDate")
-    assert "coindesk does not support historic prices" in str(se.value)
+    assert "coinbase does not support historic prices" in str(se.value)
 
     specter_mock.price_provider = f"spotbit_coindesk_usd"
     with pytest.raises(SpecterError) as se:
@@ -208,6 +206,7 @@ def test_get_price_at_errorhandling():
 
 def test_parse_exchange_currency():
     assert _parse_exchange_currency("bitstamp_eur") == ("bitstamp", "eur")
+    assert _parse_exchange_currency("coindesk_chf") == ("coinbase", "chf")
     assert _parse_exchange_currency("spotbit_bitstamp_eur") == (
         "spotbit_bitstamp",
         "eur",
