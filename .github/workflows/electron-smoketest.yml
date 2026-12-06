@@ -22,7 +22,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: pyinstaller/electron/package-lock.json
 
@@ -53,6 +53,10 @@ jobs:
       - name: Test release manifest validation
         working-directory: pyinstaller/electron
         run: npm test
+
+      - name: Package Linux Electron app
+        working-directory: pyinstaller/electron
+        run: npm run pack -- --linux
 
       - name: Boot electron, assert missing hash fails closed
         working-directory: pyinstaller/electron
