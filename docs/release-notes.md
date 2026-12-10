@@ -1,6 +1,6 @@
 # Release Notes
 
-## v2.5.0 (unreleased)
+## v2.5.0 December 10, 2026
 
 This release moves Specter onto Flask 3, updates the desktop app to Electron 42, and stops wallets on unsupported chains such as testnet4 from generating wrong addresses.
 
