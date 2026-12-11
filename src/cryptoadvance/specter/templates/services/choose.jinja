@@ -198,7 +198,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "prod" %}
-                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon), url_for(plugin.id + '_endpoint' + '.index')) }}
+                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon) if plugin.icon else url_for('static', filename='img/ghost.png'), url_for(plugin.id + '_endpoint' + '.index')) }}
                 {% endif %}
             {% endfor %}
         </div>
@@ -207,7 +207,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "beta" %}
-                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon), url_for(plugin.id + '_endpoint' + '.index')) }}
+                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon) if plugin.icon else url_for('static', filename='img/ghost.png'), url_for(plugin.id + '_endpoint' + '.index')) }}
                 {% endif %}
             {% endfor %}
             {{ plugin_card('Slush Pool', 'Import your mining rewards history', "https://github.com/kdmukai/slushpool-importer/raw/fc62445d9e1ac304cb7f0bc25ede9618bd9403dc/src/kdmukai/specterext/slushpool/static/slushpool/img/slushpool_icon.png", "https://github.com/kdmukai/slushpool-importer") }}
@@ -217,7 +217,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "alpha" %}
-                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon), url_for(plugin.id + '_endpoint' + '.index')) }}
+                    {{ plugin_card(plugin.name, plugin.desc, url_for(plugin.id + '_endpoint' + '.static', filename=plugin.icon) if plugin.icon else url_for('static', filename='img/ghost.png'), url_for(plugin.id + '_endpoint' + '.index')) }}
                 {% endif %}
             {% endfor %}
             {{ plugin_card("Specter Dice", "Simulate Satoshi Dice on Regtest", "https://github.com/k9ert/specterext-dice/raw/v0.0.0-pre1/src/k9ert/specterext/dice/static/dice/dice_logo.png","https://github.com/k9ert/specterext-dice") }}
