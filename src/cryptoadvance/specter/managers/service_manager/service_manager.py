@@ -334,7 +334,7 @@ class ExtensionManager:
     @property
     def services_sorted(self):
         service_names = sorted(
-            self._services, key=lambda s: self._services[s].sort_priority
+            self._services, key=lambda s: getattr(self._services[s], "sort_priority", 0)
         )
         return [self._services[s] for s in service_names]
 
