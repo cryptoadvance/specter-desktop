@@ -1,4 +1,4 @@
-name: Build Docker container on push
+name: Build Docker container on master / manual branch dispatch
 
 on:
   push:
@@ -9,6 +9,8 @@ on:
 
 jobs:
   build:
+    # Release tags use docker-tag.yml, which sets the release version build arg.
+    if: github.ref_type == 'branch'
     name: Build image
     runs-on: ubuntu-24.04
 
@@ -23,7 +25,7 @@ jobs:
 
       - name: Set env variables
         run: |
-          echo "BRANCH=$(echo ${GITHUB_REF#refs/heads/} | sed 's/\//-/g')" >> $GITHUB_ENV
+          echo "BRANCH=${GITHUB_REF_NAME//\//-}" >> "$GITHUB_ENV"
           REPO_OWNER=${{ github.repository_owner }}
           echo "IMAGE_NAME=${REPO_OWNER,,}/${GITHUB_REPOSITORY#*/}" >> $GITHUB_ENV
 

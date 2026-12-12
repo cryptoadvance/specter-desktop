@@ -12,8 +12,8 @@ Specter-Desktop runs all CI on **GitHub Actions**. Cirrus CI and GitLab CI were 
 | Electron smoketest             | `.github/workflows/electron-smoketest.yml`      | PR and push to master on `pyinstaller/electron/**` |
 | Extension compatibility        | `.github/workflows/extension-compat.yml`        | PR; push on `requirements.*` / `pyproject.toml`; `workflow_dispatch` |
 | Specterd build smoke           | `.github/workflows/test-specterd-build.yml`     | PR                                           |
-| Docker image push              | `.github/workflows/docker-push.yml`             | Push to master; manual dispatch for branch images |
-| Docker image tag               | `.github/workflows/docker-tag.yml`              | Tag push (`v*`)                              |
+| Docker image push              | `.github/workflows/docker-push.yml`             | Push to master; manual dispatch on branches |
+| Docker image tag               | `.github/workflows/docker-tag.yml`              | Tag push (`v*`); manual dispatch on tags     |
 | Docs table of contents         | `.github/workflows/toc.yml`                     | Push (branches except `gh-readonly-queue/**`, tags) |
 
 ## Test workflow
@@ -35,7 +35,7 @@ Required status checks (branch protection): `test`, `cypress`, `extension-smoket
 - `test.yml` — `merge_group: types: [checks_requested]`
 - `zblack.yml` — `merge_group`
 
-The Docker image workflow only runs automatically on `master`; manual dispatch remains available for branch images. This avoids multi-architecture builds and throw-away images for each development or merge-queue push. `toc.yml` is explicitly excluded from `gh-readonly-queue/**` pushes because it otherwise commits generated TOCs onto a temporary queue ref.
+The Docker image workflow only runs automatically on `master`; manual dispatch remains available for branch images. For a manual release image rebuild, dispatch `docker-tag.yml` on the release tag so the same version build argument and image tag are used; manual branch dispatches of `docker-tag.yml` and tag dispatches of `docker-push.yml` skip their build jobs. This avoids multi-architecture builds and throw-away images for each development or merge-queue push. `toc.yml` is explicitly excluded from `gh-readonly-queue/**` pushes because it otherwise commits generated TOCs onto a temporary queue ref.
 
 Path-filtered workflows (`extension-compat.yml`, `test-specterd-build.yml`, `electron-smoketest.yml`) intentionally carry no `merge_group` trigger: `paths` filtering is not supported for that event, and none of their jobs are required checks. If one of them is ever promoted to a required check, add the trigger and drop the `paths` filter — otherwise the queue stalls.
 
