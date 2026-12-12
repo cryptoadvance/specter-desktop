@@ -386,7 +386,8 @@ class SpecterPSBT(AbstractTxContext):
                     dest.taproot_bip32_derivations.update(
                         source.taproot_bip32_derivations
                     )
-                    # embit 0.6.1 has no taproot_sigs scope attribute.
+                    # embit 0.8.0 parses script-path signatures into taproot_sigs;
+                    # embit 0.6.1 has no such scope attribute.
                     if hasattr(dest, "taproot_sigs") and hasattr(
                         source, "taproot_sigs"
                     ):
@@ -403,7 +404,8 @@ class SpecterPSBT(AbstractTxContext):
         if finalized is not None:
             self.raw = finalized
 
-    # embit 0.6.1 keeps BIP-371 signature fields in input.unknown.
+    # embit 0.8.0 still keeps BIP-371 key-path signatures in input.unknown;
+    # script-path signatures are parsed into input.taproot_sigs.
     TAPROOT_KEY_SIG_KEY = b"\x13"
     TAPROOT_SCRIPT_SIG_PREFIX = 0x14
     TAPROOT_SCRIPT_SIG_KEY_LENGTH = 65  # type + xonly pubkey + leaf hash
