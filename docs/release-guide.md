@@ -1,160 +1,92 @@
 # Release Guide
 
-## Creating release notes
+The release pipeline runs on GitHub Actions. Pushing a version tag to `upstream` triggers `.github/workflows/release.yml`, which builds every artifact, creates a draft GitHub release, and signs `SHA256SUMS` with the Specter Signer GPG key.
 
-### Pre-requisites
+## Prerequisites
 
-- You need the correct upstream master. You should see
+- `upstream` points at `git@github.com:cryptoadvance/specter-desktop.git` (`git remote -v` should show both fetch and push).
+- You are on `master` with a clean workspace and `git pull upstream master` applied.
+- Release-notes PR has already merged (see [Release notes](#release-notes) below).
 
-```bash
-git remote -v | grep upstream
-upstream        git@github.com:cryptoadvance/specter-desktop.git (fetch)
-upstream        git@github.com:cryptoadvance/specter-desktop.git (push)
-```
-
-- You need a GitHub token:
-  If you don't have one, get one here https://github.com/settings/tokens and make sure to tick the boxes for repo and workflow as below:
-
-![](./images/release-guide/github-token.png)
-
-Using the new token, run
+## Cut a release
 
 ```bash
-export GH_TOKEN=YOURTOKEN
+git tag v1.13.1
+git push upstream v1.13.1
 ```
 
-- You need Docker running
-- Checkout the master branch and ensure a clean workspace.
+That's it. The `Release` workflow on GitHub Actions takes it from here:
 
-Now, you can run
+- **`build-pip`** — builds the sdist/wheel and uploads them as artifacts.
+- **`build-specterd-{linux,windows,macos}`** — builds the `specterd` binary on each platform. macOS uses native `macos-15` (arm64) and `macos-15-intel` (x64) runners and smoke-tests each daemon before packaging. (`macos-14` was retired by GitHub — it now fails immediately with `The configuration 'macos-14-arm64-us-default' is not supported`.)
+- **`build-electron-{linux,windows,macos}`** — builds the Electron apps using each platform's `specterd` artifact. Windows builds natively on `windows-latest` (no wine container: the old `electronuserland/builder:wine` job hung forever on ubuntu-26.04 runners); macOS signs + notarizes if `APPLE_CERTIFICATE_BASE64` et al. are configured.
+- **`create-release`** — collects all artifacts, verifies that every platform's daemon and installer is present, generates `SHA256SUMS`, signs it with the GPG key from the `GPG_PRIVATE_KEY` secret, generates a release body (with auto-generated "What's Changed" via `gh api .../generate-notes`), and creates a **draft** GitHub release.
+- **`publish-pip`** — publishes the pip package to PyPI via trusted publishing. Deliberately **last**: it needs `create-release`, so PyPI is only touched once every binary artifact and the draft release exist. PyPI uploads cannot be overwritten, which is exactly how v2.3.0 became a permanent partial release.
+- **`trigger-docker`** — POSTs a repository-dispatch to `lncm/docker-specter-desktop` so Aaron's Docker build picks up the new tag (needs `AARON_TOKEN`). A missing or invalid token only emits a `::warning::` plus a job summary — it never fails the release, because the `ghcr.io/cryptoadvance/specter-desktop` image comes from `docker-tag.yml`, which the tag push triggers directly.
+
+The release lands as a draft — review and publish it manually on GitHub.
+
+### Required secrets
+
+| Secret                             | Purpose                                                      |
+|------------------------------------|--------------------------------------------------------------|
+| `GPG_PRIVATE_KEY`                  | ASCII-armored private key for signing `SHA256SUMS`           |
+| `GPG_PASSPHRASE`                   | Passphrase for the above                                     |
+| `APPLE_CERTIFICATE_BASE64`         | Developer ID cert for macOS signing (optional — unsigned fallback) |
+| `APPLE_CERTIFICATE_PASSWORD`       | p12 password                                                 |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Apple notarization credentials          |
+| `APPLE_PROVISIONING_PROFILE_BASE64`| Optional provisioning profile                                |
+| `AARON_TOKEN`                      | PAT for triggering `lncm/docker-specter-desktop`             |
+
+PyPI publishing uses trusted publishing (OIDC) — no secret required.
+
+## Release notes
+
+Update `docs/release-notes.md` via a normal PR before tagging. Use the GitHub API or `gh` to pull "What's Changed" between the previous tag and `master`, prepend a heading, and open a PR. The `create-release` workflow job also appends auto-generated notes to the release body.
+
+## Website download page
+
+The public downloads page is maintained in [`cryptoadvance/specter-website`](https://github.com/cryptoadvance/specter-website), not generated from this repository. Its `/downloads` page fetches published releases from the GitHub Releases API and renders the latest stable assets plus signature-verification instructions.
+
+If download-page text, links, or signer fingerprints need to change, update the React components in `specter-website` (for example `client/src/pages/downloads.tsx` and `client/src/components/downloads/`).
+
+## Troubleshooting
+
+If something fails mid-pipeline, re-running individual jobs is safe — they `actions/download-artifact` from prior jobs and overwrite existing release assets via `softprops/action-gh-release`. If the draft release already has assets from a stale run, delete the draft and re-run `create-release`.
+
+macOS builds are the most likely to fail due to Apple signing/notarization glitches. The workflow falls back to unsigned builds when `APPLE_CERTIFICATE_BASE64` is empty — useful for smoke-testing the pipeline on forks.
+
+## Validate a release candidate on a fork
+
+Do not create or push a tag until the candidate diff and local checks have been reviewed. Once local review is approved, use immutable pre-release tags on the selected validation fork; never move a pre-tag after GitHub Actions has tested it. The release manifest records `${{ github.repository }}`, so a fork-built app downloads its fork artifacts while the real upstream release continues to download from `cryptoadvance/specter-desktop`.
 
 ```bash
-./utils/release.sh --release-notes
+git remote get-url origin
+# Confirm that origin is the intended validation fork, not upstream.
+git fetch upstream master
+git merge-base --is-ancestor upstream/master HEAD
+git status --short --branch
+git diff --check upstream/master...HEAD
+cd pyinstaller/electron
+npm test
+cd ../..
+CANDIDATE_TAG=v2.1.11-pre1
+if git rev-parse --verify "refs/tags/${CANDIDATE_TAG}"; then
+  echo "Tag already exists locally: ${CANDIDATE_TAG}"
+  exit 1
+fi
+git tag "${CANDIDATE_TAG}"
+git push origin "${CANDIDATE_TAG}"
 ```
 
-Or, if you want to directly set the new version:
+The `-preN` tag creates a draft GitHub prerelease. PyPI publishing is disabled outside `cryptoadvance/specter-desktop`, and absent Apple/GPG secrets exercise the unsigned fork fallback; that does not validate upstream signing or notarization.
 
-```bash
-./utils/release.sh --new-version v1.13.1 --release-notes
-```
+Before accepting the candidate, record the workflow run URL and verify:
 
-## Creating a new tag
+- both macOS daemon jobs report the expected native architecture and pass `specterd --help`;
+- `specterd-v2.1.11-preN-osx_x64.zip`, `specterd-v2.1.11-preN-osx_arm64.zip`, and `Specter-v2.1.11-preN.dmg` are present;
+- `SHA256SUMS` contains those three artifacts;
+- the published prerelease and embedded daemon repository point to the selected fork;
+- the unsigned DMG launches, downloads, verifies, and relaunches on both a real Intel Mac and a real Apple Silicon Mac, including an upgrade with existing settings.
 
-Update your master branch after the release notes PR ([example](https://github.com/cryptoadvance/specter-desktop/commit/65ff6959d7fd85cba745e4d454b30031839f857f/)) has been merged and then run:
-
-```bash
-git tag v1.13.1 && git push upstream v1.13.1
-```
-
-if you have a proper setup of github- AND gitlab forks (and the remote `origin` on git pointing to your github fork), you can push that tag to origin and this is useful to test the procedures. See "CI/CD-dev-env setup" in [continuous-integration](./continuous-integration.md).
-
-```bash
-git tag v1.13.1 && git push origin v1.13.1
-```
-
-## GitLab - releasing stage
-
-Creating a tag triggers the release process of the GitLab runners.
-There exists a mirror of the GitHub repo on GitLab, but only when a tag is created on GitHub will the release part of the runners execute. You can check the status here:
-https://gitlab.com/cryptoadvance/specter-desktop/-/pipelines
-
-There are three stages:
-![](./images/release-guide/overview-gitlab-pipline.png)
-
-The first relevant stage is "releasing". Here, the Windows, Linux and pip release are created and uploaded to the Specter Desktop GitHub releases page. After this stage, the following artificats should be available:
-
-- cryptoadvance.specter-1.13.1.tar.gz
-- Specter-Setup-v1.13.1.exe
-- specterd-v1.13.1-win64.zip
-- specterd-v1.13.1-x86_64-linux-gnu.zip
-- specter_desktop-v1.13.1-x86_64-linux-gnu.tar.gz
-
-The three jobs in more detail:
-
-- release_binary_windows: is creating a binary for specterd and for Windows (Windows runner)
-- release_electron_linux_windows: Creates a specterd for Linux, an AppImage for Linux and an executable for Windows (Linux runner).
-- release_pip: Is releasing a pypi package on [pypi](https://pypi.org/project/cryptoadvance.specter/) and creates a tarball of the pip package for the GitHub release page (Linux runner).
-
-For details look at `.gitlab-ci.yml`
-
-## MacOS
-
-Ideally, directly after the tag is created, start with the MacOS release. As the binaries of x86/arm64 are not compatible with each other, we need to build on two MacOS architectures.This has to be done manually, for now. There is a script for this. Start with the build on x86:
-
-### MacOS x64 build
-
-```bash
-./utils/build-osx.sh  --version v2.0.5-pre4 specterd package upload
-```
-
-You can also test this procedure without messing the original project via changing the `orgName` to your `orgName` in `pyinstaller/electron/downloadloc.js`.
-
-This will create three artifacts on github:
-* specterd-v2.0.5-pre4-osx_x64.zip
-* SHA256SUMS-macos_x64
-* SHA256SUMS-macos_x64.asc
-
-### MacOS arm64 build
-
-The electron application will get built on the arm architecture. As it needs to store the sha256 hash in the electron-app, the make-hash target
-will not only hash the specterd but also download the other specterd and hash it.
-
-```bash
-./utils/build-osx.sh  --version v2.0.5-pre4 --appleid "Satoshi Nakamoto (appleid)" --mail "satoshi@gmx.com" specterd make-hash electron sign package upload
-```
-
-This will create four artifacts on github:
-* Specter-v2.0.5-pre4.dmg
-* specterd-v2.0.5-pre4-osx_arm64.zip
-* SHA256SUMS-macos_arm64
-* SHA256SUMS-macos_arm64.asc
-
-
-## GitLab - post releasing
-
-Back to GitLab, the final stage is "post releasing".
-
-### release_signatures
-
-In this job, the individual SHA256-hashes and signatures are combined into two final files:
-
-- SHA256SUMS
-- SHA256SUMS.asc
-
-Everything, apart from the MacOS files, are pulled from the GitLab environment, the MacOS files from GitHub.
-Don't forget to delete the four MacOS files (`SHA256SUMS-macos_arm64` and `SHA256SUMS-macos_arm64.asc` and the two corresponding `_x64` files) on the GitHub release page in the end.
-
-This is difficult to automate as sometimes the manual steps has not succeeded while generating the SHASUM-files. As a result, those hashes are not included. So you might want to run this again. And you can, just delete the two generated files - `SHA256SUMS` and `SHA256SUMS.asc` and run the job again.
-
-### release_docker
-
-There are docker images created by the awesome [Chiang Mai LN dev](https://github.com/lncm/docker-specter-desktop). So the task of this job is to trigger their build-system which is done via `utils/trigger_docker_build.sh`. A prerequisite of this is a token in order to authenticate. That token is from Aaron, one of the maintainers of that repo, and can be found in the gitlab variables section of the CI/CD configuration.
-
-### tag_specterext_dummy_repo
-
-Sometimes there are changes on the plugin architecture. In order to create a plugin, it's quite important to know which version of the plugin system should be used. Because of that, we simply assume that the master of the [specterext-dummy](https://github.com/cryptoadvance/specterext-dummy) repo is compatible with the current master which was just tagged with the new version.
-So this job will tag that repo with the same tag and the creation of a plugin will take the version into account.
-
-## Trouble shooting
-
-If the MacOS signatures are missing, it can happen that the following Exception will be raised:
-
-```bash
-  File "/builds/cryptoadvance/specter-desktop/utils/github.py", line 295, in download_artifact
-  raise Exception(
-  Exception: Status-cod04 for url ... )
-```
-
-In any case, if the macOS binaries arrive on GitHub too late, you have to manually delete the already created `SHA256SUMS` and `SHA256SUMS.asc`, otherwise the upload to GitHub will fail if you rerun the release signatures job on GitLab - for details see ([this PR](https://github.com/cryptoadvance/specter-desktop/pull/689)). The green arrow in the screenshot is where you rerun the release signatures job on GitLab:
-
-![](./images/release-guide/rerun-release-signatures.png)
-
-## GitHub release page and download page
-
-This is handled by the script `./utils/generate_downloadpage.sh`. As a prerequisite, you need to clone the `specter-static` repo which contains the specter website. Clone it on the same level than specter-desktop.
-Running that script will:
-
-- install the prerequisites (basically markdown, see pyproject.toml)
-- generate the GH-page and the download-page based on the `utils/templates`.
-- Asks whether it should replace/update/initialize the Github Release page for the latest version
-- copies over the new download-pages and asks whether it should commit/push those
+If the candidate changes, create `v2.1.11-pre2` (then `pre3`, and so on) at the new reviewed commit. Upstream still requires a secret-enabled signing/notarization validation before publication.

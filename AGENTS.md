@@ -8,7 +8,7 @@ Specter Desktop is a GUI for Bitcoin Core & Electrum optimized for airgapped har
 
 **License:** MIT
 **Stack:** Python 3.9-3.10, Flask, Jinja2 templates, plain JavaScript (no frameworks), JSON file persistence, PyInstaller for desktop builds
-**Status:** Maintenance mode. Last release v2.1.1 (2025-01-03). ~259 open issues, CI partially broken.
+**Status:** Reviving. Last release v2.1.1 (2025-01-03). Release pipeline recently migrated to GitHub Actions. See "Current State" section at the bottom.
 
 ## Architecture (Quick Reference)
 
@@ -67,126 +67,81 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 
 ## CI/CD
 
-The project uses **three CI providers** for different purposes, plus private GitLab runners for releases.
+**GitHub Actions only.** Cirrus CI and GitLab CI were retired in 2026-Q2 — see `docs/ci-migration-evidence.md` for the cutover evidence and `docs/continuous-integration.md` for the active topology.
 
-### Overview
+### Workflows
 
-| Provider | Purpose | Config File | Trigger |
-|----------|---------|-------------|---------|
-| **GitHub Actions** | Linting, Docker images, TOC generation | `.github/workflows/` | Push, PR |
-| **Cirrus CI** | Full test suite (pytest + Cypress) | `.cirrus.yml` | PR |
-| **GitLab CI** | Releasing (binaries, pip, Electron, signatures) | `.gitlab-ci.yml` | Tags only |
+| Workflow | File | Trigger | Purpose |
+|----------|------|---------|---------|
+| Tests | `test.yml` | PR, push | pytest + Cypress + extension smoketest (3 jobs) |
+| Release | `release.yml` | Tag push `v*` | pip + specterd + Electron for Linux/Win/macOS + GPG-sign `SHA256SUMS` |
+| Black Linter | `zblack.yml` | PR, push | `psf/black@26.3.0` action pinned to Black 22.3.0, python-3.12 |
+| TOC Generator | `toc.yml` | Push | Auto-generates TOCs for `README.md`, `docs/faq.md`, `docs/development.md` |
+| Docker Push | `docker-push.yml` | Push to any branch | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<branch>` |
+| Docker Tag | `docker-tag.yml` | Tag push `v*` | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<tag>` |
+| Extension Compat | `extension-compat.yml` | PR touching `requirements.*`/`pyproject.toml` | Installs full lock, imports every bundled extension, runs `pip check` |
+| specterd Build Smoke | `test-specterd-build.yml` | PR touching `pyinstaller/`, `requirements*`, `src/**` | Builds specterd on Linux and runs `--help` |
+| Electron Smoke | `electron-smoketest.yml` | PR touching `pyinstaller/electron/**` | Smoke test Electron packaging |
 
-### GitHub Actions (4 workflows)
+All workflows use public GitHub-hosted runners (`ubuntu-latest` / `ubuntu-22.04` / `windows-latest` / `macos-15` / `macos-15-intel`). **No private runners.**
 
-1. **Black Python Linter** (`.github/workflows/zblack.yml`) — Runs on every push and PR. Checks `./src` with Black 22.3.0. **Currently failing on `master`.**
-2. **TOC Generator** (`.github/workflows/toc.yml`) — Auto-generates table of contents for README.md, docs/faq.md, docs/development.md on push.
-3. **Docker Push** (`.github/workflows/docker-push.yml`) — Builds multi-arch Docker image (amd64 + arm64) on every push to any branch. Pushes to `ghcr.io/<owner>/<repo>:<branch>` (upstream: `ghcr.io/cryptoadvance/specter-desktop:<branch>`).
-4. **Docker Tag** (`.github/workflows/docker-tag.yml`) — Builds multi-arch Docker image on version tags (`v*.*.*`). Pushes to `ghcr.io/<owner>/<repo>:<tag>` (upstream: `ghcr.io/cryptoadvance/specter-desktop:<tag>`).
+### Test workflow — `test.yml`
 
-GitHub Actions use standard public runners (`ubuntu-latest` / `ubuntu-24.04`). No private runners needed.
+Three jobs on `ubuntu-22.04`:
+1. **`test`** — pytest with `--cov=cryptoadvance`, 45-min timeout. Installs system deps inline; no custom image. Caches bitcoind/elementsd via `actions/cache@v4` keyed on `runner.os × runner.arch × hash(pyproject.toml, install_noded.sh, bitcoin_SHA256SUMS, elements_SHA256SUMS)` with `save-always: true`.
+2. **`cypress`** — `./utils/test-cypress.sh --debug run` inside `ghcr.io/cryptoadvance/specter-desktop/cypress-python-jammy@sha256:<digest>`, 30-min timeout, `--shm-size=2g`.
+3. **`extension-smoketest`** — byte-compatible port of the old Cirrus smoketest, 15-min timeout.
 
-### Cirrus CI (Testing)
+`tests/install_noded.sh` GPG-verifies upstream `SHA256SUMS.asc` and checks tarball SHA256 against the committed trust anchors on every run (cold cache AND cache hit).
 
-Cirrus CI runs the **full test suite** on PRs. Config: `.cirrus.yml`.
+### Release pipeline — `.github/workflows/release.yml`
 
-**Three tasks:**
-1. **`test_task`** — Full pytest suite with bitcoind + elementsd in regtest mode. Uses cached binary downloads. Produces JUnit XML results.
-2. **`cypress_test_task`** — Frontend tests with Cypress. Requires 6 CPU, 6GB RAM. Produces screenshots and video artifacts.
-3. **`extension_smoketest_task`** — Generates a test extension, starts the server, verifies the extension loads and responds.
+Triggers on tags matching `v[0-9]+.[0-9]+.[0-9]+` (and `-*` suffixes for pre-releases). Runs entirely on **GitHub-hosted runners** — no private hardware required.
 
-**Docker images used:**
-- `registry.gitlab.com/cryptoadvance/specter-desktop/cirrus-jammy:20230206` (pytest)
-- `registry.gitlab.com/cryptoadvance/specter-desktop/cypress-python-jammy:20230206` (Cypress)
+**Python version:** pinned to `3.10` via the `PYTHON_VERSION` env var at the top of `release.yml`.
 
-Both images are pre-built and hosted on the GitLab container registry. They include Python, virtualenv, and other dependencies. The `docker/` directory in the repo contains Dockerfiles for building them.
+**Jobs (11 total):**
 
-**Caching:** bitcoind and elementsd binaries are cached by Cirrus based on the version pinned in `pyproject.toml`. The `tests/install_noded.sh` script handles downloading or compiling them.
-
-### GitLab CI (Releasing)
-
-GitLab CI handles the **entire release pipeline**. Config: `.gitlab-ci.yml`. It mirrors the GitHub repo and triggers on tags.
-
-**Important: GitLab uses private runners, not public shared runners.**
-
-**Base image:** `registry.gitlab.com/cryptoadvance/specter-desktop/python-bitcoind:v22.0` — a custom image with Python and bitcoind pre-installed.
-
-**Stages:**
-
-1. **`testing`** — `check` job: Verifies all GitHub Actions tests are green before proceeding (calls `utils/release.sh wait_on_master`). The actual test jobs (`.test`, `.test-cypress`) are hidden (disabled) since testing moved to Cirrus CI.
-
-2. **`releasing`** — Builds and uploads release artifacts:
-   - **`release_pip`** — Builds pip package, uploads to PyPI (or test.pypi.org for forks), signs SHA256SUMS
-   - **`release_binary_windows`** — Builds specterd Windows binary using a **Windows GitLab runner** (tag: `windows`). Uses PyInstaller via `pyinstaller/build-win-ci.bat`
-   - **`release_electron_linux_windows`** — Builds Electron desktop apps for Linux and Windows. Uses the Windows specterd from the previous job. Uploads `.exe`, `.tar.gz`, and `.zip` to GitHub Releases
-
-3. **`post_releasing`** — Final steps:
-   - **`release_signatures`** — Downloads all artifacts, verifies individual SHA256SUMS signatures, creates a combined `SHA256SUMS` file, signs it, uploads to GitHub Releases
-   - **`release_docker`** — Triggers Docker image build
-   - **`tag_specterext_dummy_repo`** — Tags the specterext-dummy repo with the same version
-   - **`update_github`** / **`update_webpage`** — Updates the GitHub release page and the static download page
+1. **`build-pip`** — Builds the pip package (sdist/wheel) and uploads it as an artifact. Version derived from tag with `-pre` → `rc` PEP 440 mapping.
+2. **`build-specterd-linux`** — PyInstaller build on `ubuntu-latest`. Produces `specterd-<version>-x86_64-linux-gnu.zip`.
+3. **`build-specterd-windows`** — PyInstaller build on `windows-latest`. Produces `specterd-<version>-win64.zip`. Installs `colorama` (Windows-only transitive dep of click that isn't in the lock file).
+4. **`build-specterd-macos`** — PyInstaller build matrix: `macos-15` (Apple Silicon) produces `specterd-<version>-osx_arm64.zip`, `macos-15-intel` (Intel) produces `specterd-<version>-osx_x64.zip`. Both are standard free-tier runners. **`macos-14` was retired by GitHub** — using it fails instantly with `The configuration 'macos-14-arm64-us-default' is not supported`.
+5. **`build-electron-linux`** — Needs `build-specterd-linux`. Downloads specterd artifact, wraps in Electron, produces `specter_desktop-<version>-x86_64-linux-gnu.tar.gz`.
+6. **`build-electron-windows`** — Needs `build-specterd-windows`. Builds **natively on `windows-latest`** (no wine, no container) and produces `Specter-Setup-<version>.exe`. The old `electronuserland/builder:wine` job hung for 6 h during the rcedit step once `ubuntu-latest` moved to ubuntu-26.04 (`vm.mmap_rnd_bits=32` breaks wine 11.0; see the comment in `release.yml`).
+7. **`build-electron-macos`** — Needs `build-specterd-macos`. Universal-ish build on `macos-15`. **Code signing is conditional**: if `APPLE_CERTIFICATE_BASE64` secret is set, imports cert into a temporary keychain and signs; otherwise builds unsigned. Removes hardcoded provisioning profile from `package.json` on the fly.
+8. **`create-release`** — Gathers all artifacts, **verifies every platform's daemon and installer is present**, computes combined `SHA256SUMS`, creates the GitHub Release, uploads binaries.
+9. **`publish-pip`** — Publishes the pip package to PyPI via **trusted publishing** (no `TWINE_PASSWORD` secret needed when configured on PyPI; falls back to token auth otherwise). Needs `create-release`, so PyPI is only touched after every binary and the draft release exist — PyPI uploads cannot be overwritten. Only publishes when `github.repository == 'cryptoadvance/specter-desktop'`.
+10. **`trigger-docker`** — Dispatches to `lncm/docker-specter-desktop` so Aaron's Docker build picks up the tag. A missing or invalid `AARON_TOKEN` warns and is recorded in the job summary, but never fails the run — the `ghcr.io` image is built independently by `docker-tag.yml` on the tag push.
 
 **Release artifacts per version:**
-- `specterd-<version>-win64.zip` (Windows daemon)
+- `cryptoadvance.specter-<version>.tar.gz` (pip package, published to PyPI)
 - `specterd-<version>-x86_64-linux-gnu.zip` (Linux daemon)
-- `Specter-Setup-<version>.exe` (Windows Electron app)
+- `specterd-<version>-win64.zip` (Windows daemon)
+- `specterd-<version>-osx_arm64.zip` (macOS daemon, Apple Silicon)
 - `specter_desktop-<version>-x86_64-linux-gnu.tar.gz` (Linux Electron app)
-- `cryptoadvance.specter-<version>.tar.gz` (pip package)
-- `SHA256SUMS` + `SHA256SUMS.asc` (signed checksums)
-- macOS builds are **not yet automated** in CI
+- `Specter-Setup-<version>.exe` (Windows Electron app)
+- macOS Electron app (produced by `build-electron-macos`)
+- `SHA256SUMS` (combined checksums, created by `create-release`)
 
-### Private Runner Setup
+**macOS builds are now automated** (Apple Silicon free tier). x86_64 macOS requires a paid runner and is disabled.
 
-Releases are built on private runners only (build-only-on-private-hardware policy).
+### Release-related secrets (GitHub)
 
-#### GitLab Runner (Linux)
+| Secret | Purpose | Required? |
+|----------|---------|---|
+| `GPG_PRIVATE_KEY` + `GPG_PASSPHRASE` | Sign `SHA256SUMS` | Required for signed releases |
+| `APPLE_CERTIFICATE_BASE64` + `APPLE_CERTIFICATE_PASSWORD` | macOS signing cert | Optional — unsigned build if missing |
+| `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID` | macOS notarization | Required with signing |
+| `APPLE_PROVISIONING_PROFILE_BASE64` | Provisioning profile | Optional |
+| `AARON_TOKEN` | Trigger `lncm/docker-specter-desktop` build | Optional — a missing or invalid token warns, never fails the release |
+| PyPI trusted publisher | Configured on PyPI side, not a GH secret | Required for `publish-pip` upstream |
 
-GitLab uses a `gitlab-docker-runner` — jobs run inside Docker containers, but also need access to the Docker socket to spin up bitcoind containers.
+### Testing a release on a fork
 
-Setup follows the [Docker socket binding](https://docs.gitlab.com/ee/ci/docker/using_docker_build.html#use-docker-socket-binding) approach. Key implications for tests:
-- bitcoind gets `-rpcallowip=` for the Docker network
-- Tests use the Docker network IP (not localhost) to talk to bitcoind
-
-#### GitLab Runner (Windows)
-
-Required for building Windows binaries. Prerequisites:
-- Windows 10+ with WSL2 and Docker Desktop
-- Python 3.7+, Git, Docker
-- [GitLab Runner for Windows](https://docs.gitlab.com/runner/install/windows.html)
-
-Setup:
-```powershell
-mkdir \Gitlab-Runner
-# Download gitlab-runner-windows-amd64.exe, rename to gitlab-runner.exe
-cd \Gitlab-Runner
-./gitlab-runner.exe register   # Use registration token from GitLab CI/CD settings
-./gitlab-runner.exe install    # Install as system service
-./gitlab-runner.exe start      # Start the runner
-```
-
-Tag the runner with `windows` so release jobs can find it. Docker Desktop must be running (requires user login on the machine).
-
-#### CI/CD Dev Environment (for testing releases)
-
-To test the release pipeline on your own fork:
-
-1. Fork `cryptoadvance/specter-desktop` on GitHub
-2. Create a GitLab project mirroring your GitHub fork ([new CI/CD project](https://gitlab.com/projects/new#cicd_for_external_repo)) — use the **same repo name**: `specter-desktop`
-3. Activate private runners, deactivate public runners (contact maintainers for access)
-4. Create tokens and set as GitLab CI/CD variables:
-   - `GH_BIN_UPLOAD_PW` — GitHub token for uploading release assets
-   - `TWINE_PASSWORD` — [test.pypi.org](https://test.pypi.org) API token for pip uploads
-5. Create a tag on your GitHub fork → watch the test release pipeline run
-
-### GitLab CI Variables (Secrets)
-
-| Variable | Purpose |
-|----------|---------|
-| `GH_BIN_UPLOAD_PW` | GitHub token for uploading release binaries |
-| `TWINE_PASSWORD` | PyPI/TestPyPI API token for pip package upload |
-| `GPG_PASSPHRASE` | GPG key passphrase for signing SHA256SUMS |
-| `SSH_SPECTEREXT_DEPLOY_KEY` | SSH key for tagging specterext-dummy repo |
-| `SSH_SPECTERSTATIC_DEPLOY_KEY` | SSH key for updating specter-static download page |
+1. Fork `cryptoadvance/specter-desktop` on GitHub.
+2. Push a tag matching `v*.*.*` or `v*.*.*-*` on your fork → `release.yml` fires automatically.
+3. The `publish-pip` job is gated on `github.repository == 'cryptoadvance/specter-desktop'`, so forks build the pip package but never publish to PyPI.
+4. Unsigned macOS builds work out of the box; signing requires you to add your own Apple secrets.
 
 ## Testing
 
@@ -245,10 +200,9 @@ Desktop builds use PyInstaller + Electron:
 
 1. **specterd** (daemon binary): `pyinstaller specterd.spec` from `pyinstaller/` dir
 2. **Electron app**: wraps specterd, downloads it on first launch with SHA256 + GPG verification
-3. Platform scripts: `utils/build-osx.sh`, `utils/build-unix.sh`, `pyinstaller/build-win-ci.bat`
-4. pip package: `python3 -m build`
+3. pip package: `python3 -m build`
 
-See `docs/build-instructions.md` for step-by-step manual build instructions.
+Release builds live in `.github/workflows/release.yml` (triggered by tag push). See `docs/release-guide.md` for the release workflow and `docs/build-instructions.md` for step-by-step manual builds.
 
 ## Dependencies
 
@@ -266,7 +220,7 @@ Extensions live in `specterext` namespace packages. Each extension:
 - Registers via entry points in setup.cfg
 - Can add UI pages, API endpoints, and background services
 - Generate a skeleton: `python3 -m cryptoadvance.specter ext gen --ext-id myext --org myorg`
-- CI smoke-tests extension generation in `extension_smoketest_task` (Cirrus)
+- CI smoke-tests extension generation in the `extension-smoketest` job (`test.yml`)
 - See `docs/extensions/` for the extension development guide
 
 ## Key Files for Navigation
@@ -283,17 +237,18 @@ Extensions live in `specterext` namespace packages. Each extension:
 | All managers | `src/cryptoadvance/specter/managers/` |
 | Templates | `src/cryptoadvance/specter/templates/` |
 | Tests | `tests/` |
-| CI config | `.github/workflows/`, `.cirrus.yml`, `.gitlab-ci.yml` |
+| CI config | `.github/workflows/` |
 | Build scripts | `pyinstaller/`, `utils/`, `electron/` |
 | CI Docker images | `docker/` |
 
-## Current State (as of 2026-02)
+## Current State (as of 2026-04)
 
-- **~259 open issues**, many from 2023 (potentially stale)
-- **10 open PRs** (need assessment)
-- **CI:** Black linter failing on GitHub Actions; Cirrus CI tests and GitLab release pipeline status unknown (need verification)
-- **Last release:** v2.1.1 (2025-01-03)
-- **Goal:** Revive with biweekly tested releases, triage issues, fix CI
+- **Last release:** v2.1.1 (2025-01-03) — no release on the new GH Actions pipeline yet; first tagged run will exercise it end-to-end.
+- **CI migration complete:** Cirrus CI and GitLab CI retired; all workflows now on GitHub Actions. See `docs/ci-migration-evidence.md`.
+- **macOS automation:** now covered on Apple Silicon free tier; x86_64 macOS gated on paid runner.
+- **Black linter:** reconfigured to pin python-3.12 + `psf/black@26.3.0` action + black version 22.3.0 (worked around 3.14 incompatibility). Verify green state in CI before assuming.
+- **Issue/PR backlog:** refreshed counts not captured here — use `gh issue list` / `gh pr list` for current state.
+- **Goal:** Revive with biweekly tested releases, shake out the new release pipeline, triage issues.
 
 ## Contributing
 

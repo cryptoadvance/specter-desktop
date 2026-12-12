@@ -14,9 +14,13 @@
         {% if device_class.hot_wallet %}
             <input type="hidden" name="mnemonic" value="{{ mnemonic }}"/>
             <input type="hidden" name="passphrase" value="{{ passphrase }}"/>
+            <input type="hidden" name="legacy_bip39" value="{{ '1' if legacy else '0' }}"/>
             <input type="hidden" name="file_password" value="{{ file_password }}"/>
             <input type="hidden" name="range_start" value="{{ range_start }}"/>
             <input type="hidden" name="range_end" value="{{ range_end }}"/>
+            {% if legacy %}
+                <p class="note">{{ _("Legacy BIP39 derivation is enabled for this import: keys are derived without Unicode (NFKD) normalization to recover an existing wallet. New wallets must use the default derivation.") }}</p>
+            {% endif %}
         {% endif %}
 
         <div>
@@ -30,6 +34,16 @@
                 </div>
             {% endif %}
             
+            <div id="coldcard-warning" class="flex p-4 mt-3 mb-4 bg-orange-100 text-orange-700 rounded-lg {% if device_class.device_type != 'coldcard' %}hidden{% endif %}" role="alert">
+                <img class="flex-shrink-0 w-6 h-6 mr-3" src="{{ url_for('static', filename='img/warning_sign.svg') }}" aria-hidden="true">
+                <span class="sr-only">{{ _("Security warning") }}</span>
+                <div>
+                    <span class="font-medium">{{ _("Security warning: ColdCard seed entropy advisory") }}</span><br>
+                    {{ _("Coinkite disclosed a firmware flaw that reduced generated-seed entropy on ColdCard Mk2/Mk3 (firmware 4.0.1-4.1.9) and Mk4/Mk5/Q before their fixed firmware. If your seed was generated on-device with fewer than 50 independent dice rolls, update firmware, generate a new seed and move your funds.") }}
+                    <a class="text-orange-700 underline" href="https://blog.coinkite.com/coldcard-mk3-seed-generation-warning/" target="_blank" rel="noopener noreferrer">{{ _("Read Coinkite's advisory") }}</a>
+                </div>
+            </div>
+
             <div id="coldcard-instructions" class="{%if device_class.device_type != 'coldcard' %}hidden{% endif %}">
                 <p>{{ _("Connect your ColdCard to the computer via USB and unlock it or upload a wallet export file from micro SD card.") }}</p>
 
@@ -328,23 +342,50 @@
             }
 
             let xpubsTable = document.getElementById('xpubs_table');
-            
-            for (let xpubRow of [].slice.call(xpubsTable.children, 0, xpubsTable.children.length - 3)) {
-                if (document.getElementById(xpubRow.id + '-xpub').childNodes[0].innerHTML != '-') {
-                    continue
-                }
 
-                let xpub = await getXpub(device,
-                    document.getElementById(xpubRow.id + '-derivation').innerHTML,
-                    "",
-                    "{specter.chain}"
+            let pendingRows = [].slice.call(xpubsTable.children, 0, xpubsTable.children.length - 3)
+                .filter(xpubRow => document.getElementById(xpubRow.id + '-xpub').childNodes[0].innerHTML == '-');
+
+            // Some devices (Specter-DIY) ask for an on-device confirmation
+            // for every single key below. Ask for one confirmation covering
+            // the whole set up front instead - getXpub() below then returns
+            // without a further prompt for each authorized derivation.
+            // Devices/firmware that don't support this just return false
+            // here and the loop falls back to its normal per-key prompts;
+            // an explicit Cancel on the device throws, and must abort the
+            // whole import rather than fall through to per-key prompts.
+            let xpubAuthorized = false;
+            if (pendingRows.length > 0) {
+                let pendingDerivations = pendingRows.map(
+                    xpubRow => document.getElementById(xpubRow.id + '-derivation').innerHTML
                 );
-                if(xpub == null){
-                    showError(`{{ _("Failed to retrive device data. Please try again.") }}`);
+                try {
+                    xpubAuthorized = await beginXpubAuthorization(device, pendingDerivations, "", "{specter.chain}");
+                } catch (error) {
+                    // beginXpubAuthorization() already showed the reason
+                    // (cancelled / device error). A "no" ends it here.
                     return;
                 }
+            }
 
-                addXpub('Custom', document.getElementById(xpubRow.id + '-derivation').innerHTML, xpub)
+            try {
+                for (let xpubRow of pendingRows) {
+                    let derivation = document.getElementById(xpubRow.id + '-derivation').innerHTML;
+                    let xpub = await getXpub(device, derivation, "", "{specter.chain}");
+                    if(xpub == null){
+                        // getXpub() has already surfaced the specific reason
+                        // (e.g. "This Specter-DIY is on Mainnet - switch it to
+                        // Testnet") via handleHWIError; don't stack a generic
+                        // "failed, try again" on top of it.
+                        return;
+                    }
+
+                    addXpub('Custom', derivation, xpub)
+                }
+            } finally {
+                if (xpubAuthorized) {
+                    await endXpubAuthorization(device, "", "{specter.chain}");
+                }
             }
         });
     </script>

@@ -3,12 +3,13 @@ const fs = require('fs')
 const { app, Menu } = require('electron')
 const extract = require('extract-zip')
 const { getDownloadLocation } = require('../downloadloc.js')
-const { appName, appSettings, platformName, appNameLower, versionDataPath } = require('./config.js')
+const { appName, appSettings, platformName, appNameLower, versionData, versionDataPath } = require('./config.js')
 const { isMac, getFileHash } = require('./helpers.js')
 const { logger } = require('./logging.js')
 const ProgressBar = require('electron-progressbar')
 const { updateSpecterdStatus, updatingLoaderMsg, createProgressBar } = require('./uiHelpers.js')
 const { startSpecterd } = require('./specterd.js')
+const { hashesMatch, isValidSha256, missingHashMessage } = require('./version-data.js')
 
 let progressBar
 
@@ -29,17 +30,31 @@ const dockMenuWithforceQuit = Menu.buildFromTemplate([
 ])
 
 function downloadSpecterd(specterdPath) {
+  if (!isValidSha256(appSettings.specterdHash)) {
+    const errorMessage = missingHashMessage({ version: appSettings.specterdVersion }, process.arch)
+    logger.error(errorMessage)
+    updatingLoaderMsg(errorMessage)
+    updateSpecterdStatus('Failed to validate this release...')
+    return
+  }
+
   updatingLoaderMsg(`Starting download`)
   updateSpecterdStatus(`Downloading the ${appName} binary...`)
   // Some logging
   logger.info('Using version ' + appSettings.specterdVersion)
   logger.info('Using platformName ' + platformName)
-  download_location = getDownloadLocation(appSettings.specterdVersion, platformName)
-  logger.info('Downloading from ' + download_location)
-  download(download_location, specterdPath + '.zip', function (errored) {
+  const downloadLocation = getDownloadLocation(
+    appSettings.specterdVersion,
+    platformName,
+    process.arch,
+    versionData.repository
+  )
+  logger.info('Downloading from ' + downloadLocation)
+  download(downloadLocation, specterdPath + '.zip', function (errored, errorMsg) {
     if (errored == true) {
       updatingLoaderMsg(
-        `Downloading the ${appNameLower} binary from GitHub failed, could not reach the server or the file wasn't found.`
+        errorMsg ||
+          `Downloading the ${appNameLower} binary from GitHub failed, could not reach the server or the file wasn't found.`
       )
       updateSpecterdStatus(`Downloading ${appNameLower}d failed...`)
       return
@@ -66,7 +81,7 @@ function downloadSpecterd(specterdPath) {
       fs.unlinkSync(specterdPath + '.zip')
       fs.rmdirSync(specterdPath + '-dir', { recursive: true })
       getFileHash(specterdPath + (platformName == 'win64' ? '.exe' : ''), function (specterdHash) {
-        if (appSettings.specterdHash.toLowerCase() === specterdHash || appSettings.specterdHash == '') {
+        if (hashesMatch(appSettings.specterdHash, specterdHash)) {
           startSpecterd(specterdPath)
         } else {
           updatingLoaderMsg('Specterd version could not be validated.')
@@ -83,6 +98,21 @@ function downloadSpecterd(specterdPath) {
 const download = (uri, filename, callback) => {
   // HEAD request first
   request.head(uri, (err, res, body) => {
+    if (err || !res) {
+      logger.error(
+        `Network error while trying to download specterd: ${err ? err.message : 'No response received (offline?)'}`
+      )
+      try {
+        callback(
+          true,
+          `Downloading the ${appNameLower} binary from GitHub failed: no internet connection. Please check your network and try again.`
+        )
+      } catch (error) {
+        logger.error(error)
+        throw error
+      }
+      return
+    }
     if (res.statusCode != 404) {
       let receivedBytes = 0
       const totalBytes = res.headers['content-length']

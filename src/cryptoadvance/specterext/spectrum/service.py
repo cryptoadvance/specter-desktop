@@ -78,7 +78,8 @@ class SpectrumService(Service):
         logger.info(
             f"Intitializing Database in {app.config['SQLALCHEMY_DATABASE_URI']}"
         )
-        db.init_app(app)
+        # Flask-SQLAlchemy 3 keys state by app object (weakref); proxy not allowed
+        db.init_app(app._get_current_object())
         db.create_all()
         # Check whether there is a Spectrum node in the node manager of Specter
         if self.is_spectrum_node_available:

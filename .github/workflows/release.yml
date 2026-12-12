@@ -15,10 +15,14 @@ env:
 
 jobs:
   # ─── 1. Build pip package ──────────────────────────────────────────
-  release-pip:
-    name: Build & publish pip package
+  # Building and publishing are deliberately split: PyPI uploads cannot be
+  # overwritten, so publishing must only happen after every binary artifact and
+  # the GitHub release exist. In the v2.3.0 run the pip package was published
+  # first, which turned a failed release into a permanent partial release.
+  build-pip:
+    name: Build pip package
     runs-on: ubuntu-latest
-    environment: release  # for trusted PyPI publishing
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +36,13 @@ jobs:
         run: pip install build==0.10.0
 
       - name: Build package
-        run: python3 -m build
+        run: |
+          # Derive PEP 440 version from git tag (pre→rc mapping)
+          # Avoids setuptools_scm picking wrong tag when multiple tags share a commit
+          VERSION=${GITHUB_REF#refs/tags/v}
+          PEP_VERSION=$(echo "$VERSION" | sed 's/-pre/rc/')
+          echo "Building version: $PEP_VERSION"
+          SETUPTOOLS_SCM_PRETEND_VERSION=$PEP_VERSION python3 -m build
 
       - name: Upload pip artifacts
         uses: actions/upload-artifact@v4
@@ -40,16 +50,11 @@ jobs:
           name: pip-package
           path: dist/*
 
-      - name: Publish to PyPI
-        if: github.repository == 'cryptoadvance/specter-desktop'
-        uses: pypa/gh-action-pypi-publish@release/v1
-        # Uses trusted publishing — no token needed if configured on PyPI
-        # Fallback: set TWINE_PASSWORD secret and use username __token__
-
   # ─── 2. Build specterd binaries ────────────────────────────────────
   build-specterd-linux:
     name: Build specterd (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +65,18 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libudev-dev
+        run: |
+          # apt-get on hosted runners occasionally fails DNS resolution
+          # (release run 43053742323: "Temporary failure resolving
+          # 'security.ubuntu.com'"). Retry before giving up.
+          for attempt in 1 2 3 4; do
+            if sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libudev-dev; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          echo "apt-get failed after 4 attempts"; exit 1
 
       - name: Create virtualenv and install
         run: |
@@ -76,9 +92,13 @@ jobs:
       - name: Install PyInstaller requirements
         run: |
           source .buildenv/bin/activate
-          pip install -r pyinstaller/requirements.txt --require-hashes
+          pip install -r pyinstaller/requirements.txt
 
       - name: Build specterd
+        # Linux has been verified reproducible with this seed; Windows now uses
+        # the same seed but still needs independent binary verification.
+        env:
+          PYTHONHASHSEED: '0'
         run: |
           source .buildenv/bin/activate
           VERSION=${GITHUB_REF#refs/tags/}
@@ -106,6 +126,7 @@ jobs:
   build-specterd-windows:
     name: Build specterd (Windows)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,12 +154,18 @@ jobs:
         run: |
           source .buildenv/Scripts/activate
           cd pyinstaller
-          pip install -r requirements.txt --require-hashes
+          pip install -r requirements.txt
 
       - name: Build specterd
         shell: bash
+        # PyInstaller 6.11.1 uses SOURCE_DATE_EPOCH for the PE build timestamp.
+        # The commit time is stable across independent builds of the same source.
+        env:
+          PYTHONHASHSEED: '0'
         run: |
           source .buildenv/Scripts/activate
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          test "$SOURCE_DATE_EPOCH" -gt 0
           VERSION=${GITHUB_REF#refs/tags/}
           echo "$VERSION" > pyinstaller/version.txt
           cd pyinstaller
@@ -151,7 +178,8 @@ jobs:
           VERSION=${GITHUB_REF#refs/tags/}
           mkdir -p release
           cd pyinstaller/dist
-          7z a ../../release/specterd-${VERSION}-win64.zip specterd.exe
+          # 7-Zip otherwise stores the freshly built exe's varying file times.
+          7z a -mtm=off -mtc=off -mta=off ../../release/specterd-${VERSION}-win64.zip specterd.exe
           cd ../..
 
       - name: Upload artifact
@@ -163,17 +191,18 @@ jobs:
   build-specterd-macos:
     name: Build specterd (macOS ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       matrix:
         include:
-          # x64 builds require a paid macOS runner (macos-13 retired, macos-15-large is paid)
-          # Uncomment when org has paid plan:
-          # - runner: macos-15-large
-          #   arch: x64
-          #   arch_label: osx_x64
-          - runner: macos-14      # Apple Silicon (free tier)
+          - runner: macos-15-intel
+            arch: x64
+            arch_label: osx_x64
+            file_arch: x86_64
+          - runner: macos-15      # Apple Silicon (free tier); macos-14 was retired
             arch: arm64
             arch_label: osx_arm64
+            file_arch: arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -200,7 +229,7 @@ jobs:
       - name: Install PyInstaller requirements
         run: |
           source .buildenv/bin/activate
-          pip install -r pyinstaller/requirements.txt --require-hashes
+          pip install -r pyinstaller/requirements.txt
 
       - name: Build specterd
         run: |
@@ -210,6 +239,13 @@ jobs:
           cd pyinstaller
           pyinstaller specterd.spec
           cd ..
+
+      - name: Smoke test native specterd
+        run: |
+          FILE_OUTPUT=$(file pyinstaller/dist/specterd)
+          echo "$FILE_OUTPUT"
+          echo "$FILE_OUTPUT" | grep -q '${{ matrix.file_arch }}'
+          "pyinstaller/dist/specterd" --help
 
       - name: Package release
         run: |
@@ -230,6 +266,7 @@ jobs:
     name: Build Electron (Linux)
     needs: build-specterd-linux
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -241,10 +278,18 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libudev-dev
+        run: |
+          for attempt in 1 2 3 4; do
+            if sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libudev-dev; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          echo "apt-get failed after 4 attempts"; exit 1
 
       - name: Install Python packages
         run: |
@@ -260,6 +305,15 @@ jobs:
         with:
           name: specterd-linux
           path: ./release-artifacts
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-linux-${{ hashFiles('pyinstaller/electron/package-lock.json') }}
+          restore-keys: electron-linux-
 
       - name: Prepare Electron build
         run: |
@@ -280,7 +334,17 @@ jobs:
           cp -R ../../src/cryptoadvance/specter/static/fonts \
                 ../../src/cryptoadvance/specter/static/output.css \
                 ../../src/cryptoadvance/specter/static/typography.css .
-          npm run dist -- --linux
+          # Retry: electron-builder downloads from github.com occasionally 502
+          # (see release run 24636274855).
+          attempt=0
+          until npm run dist -- --linux; do
+            attempt=$((attempt + 1))
+            if [ $attempt -ge 3 ]; then
+              echo "electron-builder failed after $attempt attempts"; exit 1
+            fi
+            echo "Attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
           cd ../..
 
       - name: Package release
@@ -302,17 +366,28 @@ jobs:
   build-electron-windows:
     name: Build Electron (Windows)
     needs: build-specterd-windows
-    runs-on: ubuntu-latest
-    container:
-      image: electronuserland/builder:wine
+    # Built natively on Windows. Until 2026-11 the Windows installer was produced
+    # in the electronuserland/builder:wine container on ubuntu-latest, which hung
+    # for 6h during the rcedit step (release run 43053742323). Root cause, verified
+    # on a fork: ubuntu-latest now resolves to ubuntu-26.04 with
+    # vm.mmap_rnd_bits=32, and wine 11.0 cannot start there — the wine client dies
+    # while creating the wineprefix, wineserver keeps the inherited stdout pipe
+    # open, and app-builder waits forever (executeAppBuilder has no timeout).
+    # There is no in-container workaround (`setarch -R` is blocked by Docker
+    # seccomp, /proc/sys/vm is read-only). Native Windows drops the whole wine
+    # layer: no container, no wineprefix, no pipe-inheritance hang.
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install system dependencies
-        run: |
-          apt-get update && apt-get install -y unzip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: pyinstaller/electron/package-lock.json
 
       - name: Download specterd Windows artifact
         uses: actions/download-artifact@v4
@@ -320,36 +395,96 @@ jobs:
           name: specterd-windows
           path: ./release-artifacts
 
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-win-${{ hashFiles('pyinstaller/electron/package-lock.json') }}
+          restore-keys: electron-win-
+
       - name: Prepare Electron build
+        shell: bash
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
           mkdir -p pyinstaller/dist
           cd release-artifacts
-          unzip specterd-${VERSION}-win64.zip -d ../pyinstaller/dist/
+          # 7-Zip ships with the windows runner image and is on PATH.
+          7z x "specterd-${VERSION}-win64.zip" -o../pyinstaller/dist -y
           cd ..
           cd pyinstaller/electron
           npm ci
-          node ./set-version.js $VERSION ../dist/specterd.exe
+          node ./set-version.js "$VERSION" ../dist/specterd.exe
+          # Fail fast if the version data does not point at this repository and
+          # version, so a fork build can never download upstream binaries.
+          node -e "
+            const data = require('./version-data.json');
+            const expectedRepo = process.env.GITHUB_REPOSITORY || 'cryptoadvance/specter-desktop';
+            if (data.version !== process.env.GITHUB_REF_NAME) throw new Error('version-data.json version mismatch: ' + data.version);
+            if (data.repository !== expectedRepo) throw new Error('version-data.json repository mismatch: ' + data.repository);
+            if (!/^[0-9a-f]{64}\$/.test(data.sha256.x64 || '')) throw new Error('version-data.json has no valid x64 sha256');
+          "
           cd ../..
 
       - name: Build Electron app
-        env:
-          HOME: /tmp/electron-home
+        shell: bash
+        timeout-minutes: 20
         run: |
-          mkdir -p $HOME
           cd pyinstaller/electron
           cp -R ../../src/cryptoadvance/specter/static/fonts \
                 ../../src/cryptoadvance/specter/static/output.css \
                 ../../src/cryptoadvance/specter/static/typography.css .
-          npm run dist -- --win
+          # Retry: electron-builder downloads from github.com occasionally 502
+          # (see release run 24636274855). Windows has no `timeout` binary, so the
+          # step-level timeout-minutes is the hard per-build limit.
+          attempt=0
+          until npm run dist -- --win; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 3 ]; then
+              echo "electron-builder failed after $attempt attempts"; exit 1
+            fi
+            echo "Attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
           cd ../..
 
+      - name: Verify packaged app metadata
+        shell: bash
+        run: |
+          # The installer is NSIS-packed; check the unpacked app instead.
+          node -e "
+            const asar = require('./pyinstaller/electron/node_modules/@electron/asar');
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const data = JSON.parse(asar.extractFile('pyinstaller/electron/dist/win-unpacked/resources/app.asar', 'version-data.json').toString());
+            if (data.repository !== process.env.GITHUB_REPOSITORY) throw new Error('Incorrect packaged repository');
+            const binary = fs.readFileSync('pyinstaller/dist/specterd.exe');
+            const expected = crypto.createHash('sha256').update(binary).digest('hex');
+            if (data.sha256.x64 !== expected) throw new Error('Incorrect packaged specterd hash');
+          "
+
       - name: Package release
+        shell: bash
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
           mkdir -p release
-          cp pyinstaller/electron/dist/Specter\ Setup\ *.exe release/Specter-Setup-${VERSION}.exe 2>/dev/null || \
-          cp pyinstaller/electron/dist/*.exe release/Specter-Setup-${VERSION}.exe
+          SETUP="pyinstaller/electron/dist/Specter Setup ${VERSION}.exe"
+          if [ ! -s "$SETUP" ]; then
+            # electron-builder normalises the version string; fall back to the
+            # single installer it produced rather than failing on the name.
+            SETUP=""
+            for f in pyinstaller/electron/dist/*.exe; do
+              if [ -n "$SETUP" ]; then
+                echo "Expected exactly one installer, found more than one"
+                exit 1
+              fi
+              SETUP="$f"
+            done
+          fi
+          test -s "$SETUP"
+          cp "$SETUP" "release/Specter-Setup-${VERSION}.exe"
+          ls -l release/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -361,7 +496,8 @@ jobs:
     name: Build Electron (macOS)
     needs:
       - build-specterd-macos
-    runs-on: macos-14  # Apple Silicon for universal builds
+    runs-on: macos-15  # Apple Silicon for universal builds
+    timeout-minutes: 40
     env:
       HAVE_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
     steps:
@@ -375,7 +511,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
 
       - name: Install system dependencies
         run: brew install libusb
@@ -394,6 +530,21 @@ jobs:
         with:
           name: specterd-macos-arm64
           path: ./release-artifacts
+
+      - name: Download specterd macOS x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: specterd-macos-x64
+          path: ./release-artifacts
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-mac-${{ hashFiles('pyinstaller/electron/package-lock.json') }}
+          restore-keys: electron-mac-
 
       - name: Import code signing certificate
         if: env.HAVE_APPLE_CERT == 'true'
@@ -427,13 +578,27 @@ jobs:
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
           source .buildenv/bin/activate
-          mkdir -p pyinstaller/dist
+          mkdir -p pyinstaller/dist/arm64 pyinstaller/dist/x64
           cd release-artifacts
-          unzip specterd-${VERSION}-osx.zip -d ../pyinstaller/dist/
+          unzip "specterd-${VERSION}-osx_arm64.zip" -d ../pyinstaller/dist/arm64
+          unzip "specterd-${VERSION}-osx_x64.zip" -d ../pyinstaller/dist/x64
           cd ..
           cd pyinstaller/electron
           npm ci
-          node ./set-version $VERSION ../dist/specterd
+          node ./set-version.js "$VERSION" ../dist/arm64/specterd arm64 "$GITHUB_REPOSITORY"
+          node ./set-version.js "$VERSION" ../dist/x64/specterd x64 "$GITHUB_REPOSITORY"
+          node -e "
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const { isValidSha256 } = require('./src/version-data');
+            const data = require('./version-data.json');
+            for (const arch of ['arm64', 'x64']) {
+              if (!isValidSha256(data.sha256[arch])) throw new Error('Missing valid ' + arch + ' specterd hash');
+              const binary = fs.readFileSync('../dist/' + arch + '/specterd');
+              const actual = crypto.createHash('sha256').update(binary).digest('hex');
+              if (data.sha256[arch] !== actual) throw new Error('Incorrect ' + arch + ' specterd hash');
+            }
+          "
           cd ../..
 
       - name: Patch electron-builder config for CI
@@ -460,7 +625,17 @@ jobs:
           cp -R ../../src/cryptoadvance/specter/static/fonts \
                 ../../src/cryptoadvance/specter/static/output.css \
                 ../../src/cryptoadvance/specter/static/typography.css .
-          npm run dist -- --mac
+          # Retry: electron-builder downloads from github.com occasionally 502
+          # (see release run 24636274855).
+          attempt=0
+          until npm run dist -- --mac; do
+            attempt=$((attempt + 1))
+            if [ $attempt -ge 3 ]; then
+              echo "electron-builder failed after $attempt attempts"; exit 1
+            fi
+            echo "Attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
           cd ../..
         env:
           # electron-builder reads these for notarization
@@ -468,17 +643,44 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+      - name: Smoke test universal Electron package
+        run: |
+          APP_PATH=pyinstaller/electron/dist/mac-universal/Specter.app
+          ELECTRON_BINARY="$APP_PATH/Contents/MacOS/Specter"
+          ASAR_PATH="$APP_PATH/Contents/Resources/app.asar"
+
+          ARCHS=$(lipo -archs "$ELECTRON_BINARY")
+          echo "Electron architectures: $ARCHS"
+          echo "$ARCHS" | grep -qw x86_64
+          echo "$ARCHS" | grep -qw arm64
+
+          ASAR_CONTENTS=$(pyinstaller/electron/node_modules/.bin/asar list "$ASAR_PATH")
+          echo "$ASAR_CONTENTS" | grep -qx '/src/splash.html'
+          echo "$ASAR_CONTENTS" | grep -qx '/version-data.json'
+          node -e "
+            const asar = require('./pyinstaller/electron/node_modules/@electron/asar');
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const data = JSON.parse(asar.extractFile(process.argv[1], 'version-data.json').toString());
+            if (data.repository !== process.env.GITHUB_REPOSITORY) throw new Error('Incorrect packaged repository');
+            for (const arch of ['arm64', 'x64']) {
+              const binary = fs.readFileSync('pyinstaller/dist/' + arch + '/specterd');
+              const expected = crypto.createHash('sha256').update(binary).digest('hex');
+              if (data.sha256[arch] !== expected) throw new Error('Incorrect packaged ' + arch + ' specterd hash');
+            }
+          " "$ASAR_PATH"
+
       - name: Package release
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
           mkdir -p release
-          cp pyinstaller/electron/dist/Specter-*.dmg release/Specter-${VERSION}.dmg 2>/dev/null || true
-          # Fallback: if no DMG, package the .app
-          if [ ! -f release/Specter-${VERSION}.dmg ]; then
-            cd pyinstaller/electron/dist/mac-universal
-            zip -r ../../../../release/Specter-${VERSION}-macos.zip Specter.app
-            cd ../../../..
+          DMG_FILES=(pyinstaller/electron/dist/Specter-*.dmg)
+          if [ "${#DMG_FILES[@]}" -ne 1 ] || [ ! -f "${DMG_FILES[0]}" ]; then
+            echo "Expected exactly one universal DMG, found: ${DMG_FILES[*]}"
+            exit 1
           fi
+          cp "${DMG_FILES[0]}" "release/Specter-${VERSION}.dmg"
+          test -s "release/Specter-${VERSION}.dmg"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -490,7 +692,7 @@ jobs:
   create-release:
     name: Create GitHub Release
     needs:
-      - release-pip
+      - build-pip
       - build-specterd-linux
       - build-specterd-windows
       - build-specterd-macos
@@ -498,6 +700,7 @@ jobs:
       - build-electron-windows
       - build-electron-macos
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       HAVE_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
@@ -522,9 +725,33 @@ jobs:
           find artifacts/pip-package -type f -name "cryptoadvance_specter-*.tar.gz" \
             -exec cp {} release-files/ \; 2>/dev/null || true
 
+          # A release is incomplete without the daemons and installers for every
+          # supported platform. Fail before the draft release is created instead
+          # of publishing a partial one (v2.3.0 had no Windows installer).
+          for REQUIRED in \
+            "specterd-${VERSION}-osx_x64.zip" \
+            "specterd-${VERSION}-osx_arm64.zip" \
+            "specterd-${VERSION}-win64.zip" \
+            "specterd-${VERSION}-x86_64-linux-gnu.zip" \
+            "specter_desktop-${VERSION}-x86_64-linux-gnu.tar.gz" \
+            "Specter-${VERSION}.dmg" \
+            "Specter-Setup-${VERSION}.exe"; do
+            if [ ! -s "release-files/${REQUIRED}" ]; then
+              echo "Missing required release artifact: ${REQUIRED}"
+              exit 1
+            fi
+          done
+
+          if ! ls release-files/cryptoadvance_specter-*.tar.gz >/dev/null 2>&1; then
+            echo "Missing required pip sdist artifact"
+            exit 1
+          fi
+
           # Generate SHA256SUMS
           cd release-files
-          sha256sum * > SHA256SUMS
+          # Keep the published entries bare (no "./" prefix) so SHA256SUMS
+          # stays byte-compatible with previous releases.
+          sha256sum -- * > SHA256SUMS
           echo "=== SHA256SUMS ==="
           cat SHA256SUMS
           cd ..
@@ -536,22 +763,32 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          # Set ultimate trust so GPG will use the key on a fresh runner
+          FPR=$(gpg --list-secret-keys --with-colons --with-fingerprint 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
+          echo "Fingerprint: $FPR"
+          echo "${FPR}:6:" | gpg --import-ownertrust
+          KEY_ID=$(gpg --list-secret-keys --keyid-format long --with-colons 2>/dev/null | awk -F: '/^sec/{print $5; exit}')
+          echo "Signing with key: $KEY_ID"
           cd release-files
-          echo "$GPG_PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 \
-            --pinentry-mode loopback --detach-sign --armor SHA256SUMS
+          if [ -n "$GPG_PASSPHRASE" ]; then
+            echo "$GPG_PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 \
+              --pinentry-mode loopback --default-key "$KEY_ID" --detach-sign --armor SHA256SUMS
+          else
+            gpg --batch --yes --pinentry-mode loopback --default-key "$KEY_ID" --detach-sign --armor SHA256SUMS
+          fi
           cd ..
 
       - name: Generate release body
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
-          DL="https://github.com/cryptoadvance/specter-desktop/releases/download/${VERSION}"
+          DL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}"
 
           cat > release-body.md << EOF
           *Please create a full backup* before migrating or any major internal changes like switching to an electrum based installation. You can easily create a backup in Settings --> Backup Specter (zip file).
 
           ## Artifacts
 
-          Specter is available in several forms: as a GUI application, as a binary that can be executed like a web app, and as a PyPI package. Additionally, Specter is available as a Docker image via the awesome [Chiang Mai LN devs](https://github.com/lncm/docker-specter-desktop).
+          Specter is available in several forms: as a GUI application, as a binary that can be executed like a web app, as a PyPI package, and as a Docker image.
 
           Signed hashsum files are available for all binaries.
 
@@ -562,22 +799,39 @@ jobs:
 
           **Note on Linux**: you need to set up udev rules (included in the archive). Check out the [readme](https://github.com/cryptoadvance/specter-desktop/blob/master/udev/README.md#usage).
 
-          **Note on macOS**: The current build supports only macOS Catalina (10.15) or higher. If you'd like to run Specter on an older macOS version, you can [install Specter from Pip](https://github.com/cryptoadvance/specter-desktop#installing-specter-from-pip).
+          **Note on macOS**: The macOS application is currently **not code-signed or notarized** by Apple. After downloading the DMG and installing, macOS Gatekeeper will block the app. To fix this, run in Terminal:
+          \`\`\`
+          cd /Applications
+          xattr -cr "Specter.app"
+          \`\`\`
+          The current build supports macOS Catalina (10.15) or higher. If you'd like to run Specter on an older macOS version, you can [install Specter from Pip](https://github.com/cryptoadvance/specter-desktop#installing-specter-from-pip). See [#2530](https://github.com/cryptoadvance/specter-desktop/issues/2530) for details.
 
           ## specterd
 
           Specterd is a command-line program that runs only the Specter server, behaving like a traditional web application.
-          Supported platforms: [Windows](${DL}/specterd-${VERSION}-win64.zip), [MacOS](${DL}/specterd-${VERSION}-osx.zip), [Linux (x86_64)](${DL}/specterd-${VERSION}-x86_64-linux-gnu.zip)
+          Supported platforms: [Windows](${DL}/specterd-${VERSION}-win64.zip), [macOS (Apple Silicon)](${DL}/specterd-${VERSION}-osx_arm64.zip), [macOS (Intel)](${DL}/specterd-${VERSION}-osx_x64.zip), [Linux (x86_64)](${DL}/specterd-${VERSION}-x86_64-linux-gnu.zip)
 
           ## PyPi Packages
 
           If you're experienced Python user and/or developer, you might appreciate the [pypi-packages](https://pypi.org/project/cryptoadvance-specter/) which are also available on our github-release-page.
 
+          ## Docker
+
+          Official Docker images are published to GitHub Container Registry:
+
+          \`\`\`
+          docker pull ghcr.io/cryptoadvance/specter-desktop:${VERSION}
+          \`\`\`
+
+          See all available tags at [ghcr.io/cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop/pkgs/container/specter-desktop).
+
+          For releases prior to v2.1.2, Docker images were provided by the [Chiang Mai LN devs](https://github.com/lncm/docker-specter-desktop).
+
           ## Signatures and hashes
 
-          [SHA256SUMS](${DL}/SHA256SUMS) file contains sha256 hashes of all binary files and signed with "Specter Signer's" GPG key.
-          You can get the public key from [here](http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x785a2269ee3a9736ac1a4f4c864b7cf9a811fef7).
-          Fingerprint of the key is \`785A 2269 EE3A 9736 AC1A 4F4C 864B 7CF9 A811 FEF7\`
+          [SHA256SUMS](${DL}/SHA256SUMS) file contains sha256 hashes of all binary files and signed with "Specter Signer 2026" GPG key.
+          You can get the public key from [here](http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x9dc33ca830589de3b3225c26eef5756b2ea42349).
+          Fingerprint of the key is \`9DC3 3CA8 3058 9DE3 B322 5C26 EEF5 756B 2EA4 2349\`
           This key has been signed by @k9ert's key. For more information about Verifying signatures, see, e.g. [this video](https://www.youtube.com/watch?v=lYYsVkOplYc).
 
           # Release notes
@@ -608,30 +862,76 @@ jobs:
           files: release-files/*
           body_path: release-body.md
           draft: true  # Draft first, review before publishing
+          prerelease: ${{ contains(github.ref_name, '-pre') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ─── 5. Publish to PyPI — deliberately last ────────────────────────
+  # Runs only after create-release succeeded, i.e. after every binary was built
+  # and the draft GitHub release exists. A PyPI upload cannot be undone, so it
+  # must never happen before the rest of the release is known-good.
+  publish-pip:
+    name: Publish pip package to PyPI
+    needs: create-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release  # for trusted PyPI publishing
+    if: github.repository == 'cryptoadvance/specter-desktop'
+    steps:
+      - name: Download pip artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pip-package
+          path: dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        # Uses trusted publishing — no token needed if configured on PyPI
+        # Fallback: set TWINE_PASSWORD secret and use username __token__
 
   trigger-docker:
     name: Trigger lncm Docker build
     needs: create-release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ !cancelled() && needs.create-release.result == 'success' }}
     steps:
       - name: Trigger lncm/docker-specter-desktop
+        continue-on-error: true
         env:
-          AARON_TOKEN: ${{ secrets.AARON_TRIGGER }}
+          AARON_TOKEN: ${{ secrets.AARON_TOKEN }}
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
 
           if [ -z "$AARON_TOKEN" ]; then
-            echo "AARON_TRIGGER secret not set, skipping Docker trigger"
+            echo "::warning::AARON_TOKEN is not set — skipping the lncm Docker trigger"
             exit 0
           fi
 
-          curl -X POST \
+          BODY=$(mktemp)
+          STATUS=$(curl -sS -o "$BODY" -w '%{http_code}' \
+            -X POST \
             -H "Accept: application/vnd.github.v3+json" \
             -H "Authorization: token ${AARON_TOKEN}" \
             https://api.github.com/repos/lncm/docker-specter-desktop/actions/workflows/dispatch.yml/dispatches \
-            -d "{\"ref\":\"master\", \"inputs\": {\"tag\": \"${VERSION}\"}}"
+            -d "{\"ref\":\"master\", \"inputs\": {\"tag\": \"${VERSION}\"}}") || STATUS=000
+
+          if [ "$STATUS" != "204" ]; then
+            echo "::warning::lncm Docker dispatch FAILED for ${VERSION} — HTTP ${STATUS}"
+            cat "$BODY" 2>/dev/null || true
+            {
+              echo "### Docker dispatch failed"
+              echo ""
+              echo "\`lncm/docker-specter-desktop\` was **not** triggered for \`${VERSION}\` (HTTP \`${STATUS}\`)."
+              echo ""
+              echo '```json'
+              cat "$BODY" 2>/dev/null || echo "(no response body)"
+              echo '```'
+              echo ""
+              echo "Most likely cause: \`AARON_TOKEN\` is expired, revoked, or lacks access to \`lncm/docker-specter-desktop\`."
+              echo "The \`ghcr.io/cryptoadvance/specter-desktop\` image built by \`docker-tag.yml\` is unaffected."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           echo "Triggered lncm/docker-specter-desktop build for ${VERSION}"

@@ -17,6 +17,7 @@ from embit.transaction import Transaction
 from embit.liquid.pset import PSET
 from embit.liquid.transaction import LTransaction
 from embit.liquid.networks import NETWORKS
+from urllib.parse import unquote
 from .persistence import read_json_file, write_json_file
 from .util.bcur import bcur_decode
 import threading
@@ -66,6 +67,57 @@ def is_testnet(chain):
 
 def is_liquid(chain):
     return chain in ["liquidv1", "liquidtestnet", "elementsregtest", "elreg"]
+
+
+_EXPECTED_CHAIN_PREFIXES = {
+    "main": "bc",
+    "test": "tb",
+    "regtest": "bcrt",
+    "signet": "tb",
+    "liquidv1": "ex",
+    "liquidtestnet": "tex",
+    "elementsregtest": "ert",
+    "elreg": "ert",
+}
+_KNOWN_CHAINS_TEXT = ", ".join(sorted(_EXPECTED_CHAIN_PREFIXES))
+
+
+def validate_network_for_chain(chain_name, network_params):
+    """
+    Validates that network parameters match the expected chain.
+
+    When embit's get_network() receives an unknown chain, it defaults to
+    elementsregtest which has 'ert' bech32 prefix. This causes Bitcoin wallets
+    to generate Liquid addresses, breaking compatibility with Bitcoin Core.
+
+    Args:
+        chain_name: The chain name from getblockchaininfo (e.g., 'test', 'testnet4')
+        network_params: The network dict returned by get_network()
+
+    Returns:
+        tuple: (is_valid, error_message)
+    """
+    actual_prefix = network_params.get("bech32", "")
+    expected_prefix = _EXPECTED_CHAIN_PREFIXES.get(chain_name)
+
+    # If we don't recognize the chain, but got 'ert' prefix, it's likely wrong
+    if expected_prefix is None and actual_prefix == "ert":
+        return (
+            False,
+            f"Chain '{chain_name}' is not recognized. "
+            f"Recognized chains: {_KNOWN_CHAINS_TEXT}. "
+            f"Note: testnet4 support requires updating the embit library.",
+        )
+
+    # If we know the chain, verify the prefix matches
+    if expected_prefix is not None and actual_prefix != expected_prefix:
+        return (
+            False,
+            f"Network configuration mismatch for chain '{chain_name}': "
+            f"expected prefix '{expected_prefix}', got '{actual_prefix}'",
+        )
+
+    return (True, None)
 
 
 def normalize_address(addr: str) -> str:
@@ -231,6 +283,8 @@ def der_to_bytes(derivation):
         if item[-1] == "h" or item[-1] == "'":
             index += 0x80000000
             item = item[:-1]
+        if not item.isdigit():
+            raise ValueError(f"Invalid derivation index: {item}")
         index += int(item)
         res += index.to_bytes(4, "little")
     return res
@@ -347,4 +401,22 @@ def get_address_from_dict(data_dict):
 
 
 def is_relative_url(url):
-    return re.match(r"^\/[^\/\\]", url)
+    # Decode percent-encoded characters so encoded control/whitespace cannot
+    # bypass validation, e.g. /%09/baidu.com -> "/\t/baidu.com".
+    normalized = unquote(url)
+
+    if not normalized or not normalized.startswith("/"):
+        return False
+    # Reject protocol-relative URLs after decoding.
+    if normalized.startswith("//"):
+        return False
+    # Reject any decoded control characters or whitespace anywhere in the URL,
+    # including ASCII DEL (0x7f), since browsers may normalize them in unsafe
+    # ways.
+    if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in normalized):
+        return False
+    # Reject backslashes to avoid alternate path separator confusion.
+    if "\\" in normalized:
+        return False
+
+    return True
