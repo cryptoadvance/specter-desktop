@@ -5,9 +5,12 @@ on:
     tags:
       - v[0-9]+.[0-9]+.[0-9]+
       - v[0-9]+.[0-9]+.[0-9]+-*
+  workflow_dispatch:
 
 jobs:
   build:
+    # A manual rebuild must target a tag, not publish a branch as a release.
+    if: github.ref_type == 'tag'
     name: Build image
     runs-on: ubuntu-24.04
 
