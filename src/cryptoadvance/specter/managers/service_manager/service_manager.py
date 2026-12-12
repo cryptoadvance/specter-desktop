@@ -49,7 +49,7 @@ class ExtensionManager:
         logger.info("----> starting service discovery Static")
         # How do we discover services? Two configs are relevant:
         # * SERVICES_LOAD_FROM_CWD (boolean, CWD is current working directory)
-        # * EXTENSION_LIST (array of Fully Qualified module strings like ["cryptoadvance.specterext.swan.service"])
+        # * EXTENSION_LIST (array of Fully Qualified module strings like ["cryptoadvance.specterext.devhelp.service"])
         # Ensuring security (especially for the CWD) is NOT done here but
         # in the corresponding (Production)Config
         logger.debug(f"EXTENSION_LIST = {app.config.get('EXTENSION_LIST')}")
@@ -168,7 +168,7 @@ class ExtensionManager:
                         [vf for vf in app.view_functions if vf.startswith(clazz.id)]
                     )
                     <= 1
-                ):  # the swan-static one
+                ):  # only the static endpoint is registered
                     # Yet again that nasty workaround which has been described in the archblog.
                     # The easy variant can be found in server.py
                     # The good news is, that we'll only do that for testing
