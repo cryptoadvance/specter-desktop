@@ -14,6 +14,13 @@ def test_extension_route_gate_isolates_users_and_keeps_catalog(app_no_node):
     app.register_blueprint(bp, url_prefix="/isolated-client/optin-test")
     app.extensions.setdefault("specter_extension_blueprints", {})[bp.name] = "optin-test"
 
+    # Exercise Flask's real before_request chain as well as the direct gate.
+    with app.test_client() as client:
+        response = client.get("/isolated-client/optin-test/view")
+        assert response.status_code == 302
+        assert "/auth/login" in response.headers["Location"]
+        assert b"secret" not in response.data
+
     manager = app.specter.user_manager
     alice = manager.create_user("optin_alice", "optin_alice", "password", {})
     bob = manager.create_user("optin_bob", "optin_bob", "password", {})

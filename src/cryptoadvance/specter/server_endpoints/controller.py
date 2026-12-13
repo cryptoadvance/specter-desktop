@@ -219,6 +219,7 @@ def require_extension_opt_in():
     if extension_id not in (current_user.services or []):
         return app.login_manager.unauthorized()
 
+
 @app.before_request
 def selfcheck():
     """check status before every request"""
