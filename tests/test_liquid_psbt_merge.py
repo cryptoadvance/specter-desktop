@@ -19,7 +19,7 @@ from embit.transaction import SIGHASH, Transaction, TransactionInput, Transactio
 
 from cryptoadvance.specter.liquid.txlist import LTxList
 from cryptoadvance.specter.liquid.rpc import LiquidRPC
-from cryptoadvance.specter.liquid.util.pset import SpecterPSET
+from cryptoadvance.specter.liquid.util.pset import SpecterPSET, to_canonical_pset
 from cryptoadvance.specter.util.psbt import SpecterPSBT, witness_items
 
 ASSET = b"\x01" * 32
@@ -139,6 +139,72 @@ def test_elements_blind_sign_finalize_and_merge_raw(elements_elreg):
     assert all(witness_items(vin) for vin in final_tx.vin)
     pending.update(signed["psbt"], raw=finalized, trusted=True)
     assert pending.raw.hex() == finalized["hex"]
+
+
+@pytest.mark.elm
+def test_native_blinded_wallet_change_signs_without_specter_canonicalization(
+    elements_elreg,
+):
+    """Control: native signing must retain explicit wallet-change data.
+
+    Do not replace the wrapper with this bypass: counterparty-supplied explicit
+    output fields are untrusted and must not be forwarded indiscriminately.
+    """
+    rpc = elements_elreg.get_rpc()
+    rpc.createwallet("psbt_native_change")
+    wallet = LiquidRPC(
+        user=rpc.user,
+        password=rpc.password,
+        port=rpc.port,
+        host=rpc.host,
+        protocol=rpc.protocol,
+    ).wallet("psbt_native_change")
+    rpc.createwallet("psbt_native_faucet", False, False, "", False, False, False)
+    faucet = rpc.wallet("psbt_native_faucet")
+    faucet.rescanblockchain()
+    faucet.sendtoaddress(wallet.getnewaddress(), 1)
+    faucet.generatetoaddress(
+        1, faucet.getaddressinfo(faucet.getnewaddress())["unconfidential"]
+    )
+    destination = wallet.getaddressinfo(wallet.getnewaddress())["unconfidential"]
+    original = wallet.walletcreatefundedpsbt([], [{destination: 0.1}], 0)["psbt"]
+    pset = PSET.from_string(original)
+    blinded = [out for out in pset.outputs if out.is_blinded]
+    assert blinded and all(
+        out.value is not None and out.asset is not None for out in blinded
+    )
+
+    # This is deliberately the *native* method on the same wallet RPC object.
+    native_process = super(LiquidRPC, wallet).__getattr__("walletprocesspsbt")
+    signed = native_process(original, True)
+    assert signed["complete"]
+    native_finalize = super(LiquidRPC, wallet).__getattr__("finalizepsbt")
+    finalized = native_finalize(signed["psbt"])
+    assert finalized["complete"]
+    assert any(
+        not isinstance(out.value, int)
+        for out in LTransaction.parse(bytes.fromhex(finalized["hex"])).vout
+    )
+
+
+def test_canonicalization_drops_untrusted_blinded_output_explicit_fields():
+    """Safety boundary for any future fix of wallet-owned change handling."""
+    pset = liquid_pending().psbt
+    foreign = pset.outputs[0]
+    foreign.asset_commitment = b"\x0a" + b"\x04" * 32
+    foreign.value_commitment = b"\x08" + b"\x05" * 32
+    foreign.value_blinding_factor = b"\x11" * 32
+    foreign.asset_blinding_factor = b"\x12" * 32
+    canonical = PSET.from_string(to_canonical_pset(str(pset)))
+    assert canonical.outputs[0].is_blinded
+    # In v0 embit rehydrates the blinded transaction commitment as the
+    # scope's value/asset; it must not retain the adversary's explicit claims.
+    assert canonical.outputs[0].value != 900
+    assert canonical.outputs[0].asset != ASSET
+    assert canonical.outputs[0].value_blinding_factor is None
+    assert canonical.outputs[0].asset_blinding_factor is None
+    assert canonical.outputs[0].value_commitment == foreign.value_commitment
+    assert canonical.outputs[0].asset_commitment == foreign.asset_commitment
 
 
 def test_bitcoin_finalized_raw_transaction_with_witness_is_accepted():
