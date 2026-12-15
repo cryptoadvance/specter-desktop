@@ -144,6 +144,7 @@ def test_elements_blind_sign_finalize_and_merge_raw(elements_elreg):
 @pytest.mark.elm
 def test_native_blinded_wallet_change_signs_without_specter_canonicalization(
     elements_elreg,
+    monkeypatch,
 ):
     """Control: native signing must retain explicit wallet-change data.
 
@@ -162,7 +163,14 @@ def test_native_blinded_wallet_change_signs_without_specter_canonicalization(
     rpc.createwallet("psbt_native_faucet", False, False, "", False, False, False)
     faucet = rpc.wallet("psbt_native_faucet")
     faucet.rescanblockchain()
-    faucet.sendtoaddress(wallet.getnewaddress(), 1)
+    # The preceding test can consume the initial OP_TRUE funds. Its recipient
+    # wallet still holds the confirmed coins; fresh elreg blocks pay no subsidy.
+    donor = (
+        rpc.wallet("psbt_blind_sign_merge")
+        if "psbt_blind_sign_merge" in rpc.listwallets()
+        else faucet
+    )
+    donor.sendtoaddress(wallet.getnewaddress(), 0.2)
     faucet.generatetoaddress(
         1, faucet.getaddressinfo(faucet.getnewaddress())["unconfidential"]
     )
@@ -185,6 +193,51 @@ def test_native_blinded_wallet_change_signs_without_specter_canonicalization(
         not isinstance(out.value, int)
         for out in LTransaction.parse(bytes.fromhex(finalized["hex"])).vout
     )
+
+    # Specter's signing wrapper must also succeed without forwarding unverified
+    # explicit fields from a different output.
+    cleaned_original = PSET.from_string(
+        to_canonical_pset(
+            original, preserve_blinded_output=wallet._verified_owned_blinded_output
+        )
+    )
+    assert any(
+        out.is_blinded and out.value is not None and out.asset is not None
+        for out in cleaned_original.outputs
+    )
+    wrapped = wallet.walletprocesspsbt(original, True)
+    assert wrapped["complete"]
+    assert native_finalize(wrapped["psbt"])["complete"]
+
+    # A hostile PSET can lie about explicit amounts even for our own script.
+    # The canonicalizer must remove those claims rather than forwarding them.
+    hostile = PSET.from_string(original)
+    hostile_change = next(out for out in hostile.outputs if out.is_blinded)
+    hostile_change.value += 1
+    cleaned = PSET.from_string(
+        to_canonical_pset(
+            str(hostile), preserve_blinded_output=wallet._verified_owned_blinded_output
+        )
+    )
+    cleaned_change = next(out for out in cleaned.outputs if out.is_blinded)
+    assert cleaned_change.value != hostile_change.value
+    assert cleaned_change.value_blinding_factor is None
+
+    # Even valid commitment data must not be forwarded for an output the
+    # wallet does not own (the external signer can supply its own factors).
+    with monkeypatch.context() as m:
+        m.setattr(wallet, "getaddressinfo", lambda address: {"ismine": False})
+        foreign = PSET.from_string(
+            to_canonical_pset(
+                original,
+                preserve_blinded_output=wallet._verified_owned_blinded_output,
+            )
+        )
+        assert all(
+            out.value_blinding_factor is None
+            for out in foreign.outputs
+            if out.is_blinded
+        )
 
 
 def test_canonicalization_drops_untrusted_blinded_output_explicit_fields():
