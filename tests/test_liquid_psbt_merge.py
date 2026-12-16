@@ -240,6 +240,73 @@ def test_native_blinded_wallet_change_signs_without_specter_canonicalization(
         )
 
 
+@pytest.mark.elm
+def test_real_counterparty_output_is_stripped_and_owned_change_signs(elements_elreg):
+    """Use separate disposable Elements wallets rather than an ownership mock."""
+    rpc = elements_elreg.get_rpc()
+    rpc.createwallet("live2773_sender")
+    rpc.createwallet("live2773_counterparty")
+    rpc.createwallet("live2773_faucet", False, False, "", False, False, False)
+    sender = LiquidRPC(
+        user=rpc.user,
+        password=rpc.password,
+        port=rpc.port,
+        host=rpc.host,
+        protocol=rpc.protocol,
+    ).wallet("live2773_sender")
+    counterparty = rpc.wallet("live2773_counterparty")
+    faucet = rpc.wallet("live2773_faucet")
+    faucet.rescanblockchain()
+    donor = (
+        rpc.wallet("psbt_blind_sign_merge")
+        if "psbt_blind_sign_merge" in rpc.listwallets()
+        else faucet
+    )
+    donor.sendtoaddress(sender.getnewaddress(), 0.2)
+    faucet.generatetoaddress(
+        1, faucet.getaddressinfo(faucet.getnewaddress())["unconfidential"]
+    )
+    assert sender.getbalance() >= 0.2
+    foreign_addr = counterparty.getnewaddress()
+    assert sender.getaddressinfo(foreign_addr)["ismine"] is False
+    original = sender.walletcreatefundedpsbt([], [{foreign_addr: 0.1}], 0)["psbt"]
+    before = PSET.from_string(original)
+    foreign_script = counterparty.getaddressinfo(foreign_addr)["scriptPubKey"]
+    foreign = next(
+        out for out in before.outputs if out.script_pubkey.data.hex() == foreign_script
+    )
+    own = [out for out in before.outputs if out.is_blinded and out is not foreign]
+    assert foreign.is_blinded and own
+    assert foreign.value is not None and foreign.value_blinding_factor is not None
+    assert all(
+        out.value is not None and out.value_blinding_factor is not None for out in own
+    )
+
+    clean = PSET.from_string(
+        to_canonical_pset(
+            original, preserve_blinded_output=sender._verified_owned_blinded_output
+        )
+    )
+    cleaned_foreign = next(
+        out for out in clean.outputs if out.script_pubkey == foreign.script_pubkey
+    )
+    assert cleaned_foreign.value_blinding_factor is None
+    assert cleaned_foreign.asset_blinding_factor is None
+    assert (
+        cleaned_foreign.value != foreign.value
+        and cleaned_foreign.asset != foreign.asset
+    )
+    assert any(
+        out.is_blinded and out.value_blinding_factor is not None
+        for out in clean.outputs
+        if out.script_pubkey != foreign.script_pubkey
+    )
+    signed = sender.walletprocesspsbt(original, True)
+    assert signed["complete"]
+    finalized = sender.finalizepsbt(signed["psbt"])
+    assert finalized["complete"] and finalized["hex"]
+
+
 def test_canonicalization_drops_untrusted_blinded_output_explicit_fields():
     """Safety boundary for any future fix of wallet-owned change handling."""
     pset = liquid_pending().psbt
