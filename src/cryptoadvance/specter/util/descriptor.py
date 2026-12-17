@@ -190,6 +190,10 @@ class Descriptor:
                     keys.sort(key=lambda x: x if "]" not in x else x.split("]")[1])
             multisig_M = desc.split(",")[0].split("(")[-1]
             multisig_N = len(keys)
+            if int(multisig_M) < 1:
+                raise SpecterError(
+                    f"Multisig threshold must be at least 1. Threshold is {int(multisig_M)}."
+                )
             if int(multisig_M) > multisig_N:
                 raise SpecterError(
                     f"Multisig threshold cannot be larger than the number of keys. Threshold is {int(multisig_M)} but only {multisig_N} keys specified."

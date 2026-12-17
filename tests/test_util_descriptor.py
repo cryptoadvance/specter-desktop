@@ -208,6 +208,18 @@ def test_parse_descriptor_multi_error():
     )
 
 
+@pytest.mark.parametrize("function", ["multi", "sortedmulti"])
+@pytest.mark.parametrize("threshold", [0, -1])
+def test_parse_descriptor_rejects_nonpositive_multisig_threshold(function, threshold):
+    descriptor = (
+        f"wsh({function}({threshold},"
+        "03407a711574ae73aa5824f5a66bf4f9a9f49dd274407eb4c27d996019cf4a6552,"
+        "0376166abb71efb6c9a497a64c1b24c484c29b8a4219a526737e1f370768b1bbe8))"
+    )
+    with pytest.raises(SpecterError, match="Multisig threshold must be at least 1"):
+        Descriptor.parse(descriptor)
+
+
 def test_checksums():
     # Correct checksum
     descriptor_ex_checksum = "sh(multi(2,[00000000/111'/222]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL,xpub68NZiKmJWnxxS6aaHmn81bvJeTESw724CRDs6HbuccFQN9Ku14VQrADWgqbhhTHBaohPX4CjNLf9fq9MYo6oDaPPLPxSb7gwQN3ih19Zm4Y/0))"
