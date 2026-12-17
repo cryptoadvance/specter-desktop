@@ -214,10 +214,15 @@ def require_extension_opt_in():
     )
     if extension_id is None or request.endpoint.endswith(".static"):
         return
+    # These bundled services are used by Specter's core runtime, independently
+    # of per-user add-on selection. Preserve their existing route-level auth;
+    # notably the notifications broadcaster websocket has no user session.
+    if extension_id in {"notifications", "spectrum", "devhelp"}:
+        return
     if not current_user.is_authenticated:
         return app.login_manager.unauthorized()
     if extension_id not in (current_user.services or []):
-        return app.login_manager.unauthorized()
+        return "Extension is not enabled for this user", 403
 
 
 @app.before_request
