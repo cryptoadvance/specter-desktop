@@ -253,4 +253,9 @@ jobs:
           cat specter.log | grep "Found CicdtestService" # Discovery failed
           cat specter.log | grep "Extension CicdtestService activated (alpha)"
           sudo apt-get update && sudo apt-get -y install curl
-          curl http://127.0.0.1:25441/svc/cicdtest/ | grep "CicdtestService 4thewin."
+          # An unselected extension is discoverable but its view must not leak
+          # to anonymous callers, including with LOGIN_DISABLED in development.
+          status=$(curl -sS -D response.headers -o response.body -w '%{http_code}' http://127.0.0.1:25441/svc/cicdtest/)
+          test "$status" = "302"
+          grep -qi '^location:.*auth/login' response.headers
+          ! grep -q "CicdtestService 4thewin." response.body

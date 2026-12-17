@@ -183,6 +183,11 @@ class ExtensionManager:
                     app.register_blueprint(
                         bp, url_prefix=f"{ext_prefix}/{clazz.id}{bp_postfix}"
                     )
+                # Blueprint names, not URL prefixes, identify extension endpoints.
+                # In particular isolated-client extensions use another prefix.
+                app.extensions.setdefault("specter_extension_blueprints", {})[
+                    bp.name
+                ] = clazz.id
                 logger.info(f"  Mounted {bp} to {ext_prefix}/{clazz.id}{bp_postfix}")
             except AssertionError as e:
                 if str(e).startswith("A name collision"):
