@@ -141,7 +141,7 @@ def cbor_encode(data):
     elif l <= 65535:
         prefix = b"\x59" + l.to_bytes(2, "big")
     else:
-        prefix = b"\x60" + l.to_bytes(4, "big")
+        prefix = b"\x5a" + l.to_bytes(4, "big")
     return prefix + data
 
 
@@ -157,7 +157,9 @@ def cbor_decode(data):
     if b == 0x59:
         l = int.from_bytes(s.read(2), "big")
         return s.read(l)
-    if b == 0x60:
+    if b in (0x5A, 0x60):
+        # 0x60 was emitted by older Specter versions for large byte strings.
+        # Accept it for existing QR payloads, but never emit it again.
         l = int.from_bytes(s.read(4), "big")
         return s.read(l)
     return None
