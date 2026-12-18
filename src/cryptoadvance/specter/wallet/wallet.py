@@ -2076,6 +2076,11 @@ class Wallet(AbstractWallet):
         except:
             locktime = 0
 
+        # Core 32 defaults to PSBT v2, which some QR signers cannot round-trip.
+        # Older Core versions (including 30.2) do not accept the seventh argument.
+        psbt_version_args = (
+            (2, 0) if self.manager.bitcoin_core_version_raw >= 320000 else ()
+        )
         # Core funds at the requested rate using its signed-size estimate.
         r = self.rpc.walletcreatefundedpsbt(
             extra_inputs,  # inputs
@@ -2083,6 +2088,7 @@ class Wallet(AbstractWallet):
             locktime,
             options,
             True,  # bip32-der
+            *psbt_version_args,  # tx version 2, PSBT v0 (Core 32+)
         )
 
         # Always explicitly fill psbt with any missing fields
