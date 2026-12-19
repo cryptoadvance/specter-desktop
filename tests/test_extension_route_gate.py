@@ -4,6 +4,52 @@ from flask import Blueprint
 from flask_login import login_user, logout_user
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
+from cryptoadvance.specter.managers.service_manager.callback_executor import (
+    CallbackExecutor,
+)
+from cryptoadvance.specter.services import callbacks
+
+
+def test_callbacks_are_user_scoped_or_process_global(app_no_node):
+    app = app_no_node
+    alice = app.specter.user_manager.create_user(
+        "callback_alice", "callback_alice", "password", {}
+    )
+    bob = app.specter.user_manager.create_user(
+        "callback_bob", "callback_bob", "password", {}
+    )
+    alice.add_service("optin-test", autosave=False)
+    addon = Mock(id="optin-test")
+    core = Mock(id="notifications")
+    executor = CallbackExecutor({}, enforce_opt_in=True)
+    with patch.object(
+        CallbackExecutor, "services_sorted", property(lambda self: [addon, core])
+    ):
+        # A scheduler/lifecycle callback is denied even when the calling thread
+        # happens to have Alice's request context.
+        with app.test_request_context("/"):
+            login_user(alice)
+            result = executor.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
+            assert "optin-test" not in result
+            assert "notifications" in result
+            result = executor.execute_ext_callbacks(
+                callbacks.flask_before_request, "request"
+            )
+            assert "optin-test" in result
+            logout_user()
+            login_user(bob)
+            result = executor.execute_ext_callbacks(
+                callbacks.flask_before_request, "request"
+            )
+            assert "optin-test" not in result
+            logout_user()
+            result = executor.execute_ext_callbacks(
+                callbacks.flask_before_request, "request"
+            )
+            assert "optin-test" not in result
+        assert "optin-test" not in executor.execute_ext_callbacks(
+            callbacks.flask_before_request, "request"
+        )
 
 
 def test_registration_does_not_auto_enroll_bundled_addons(app_no_node):
