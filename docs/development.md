@@ -486,9 +486,9 @@ If you see this to need some improvements, please make it in small steps and exp
 As a quite young project, we don't have many dependencies yet and as a quite secure-aware use-case, we don't even want to have too many dependencies. That's sometimes the reason that we decide to roll our own rather then taking in new dependencies. This is especially true for javascript. We prefer plain javascript over any kind of frameworks.
 
 If you update `requirements.in` you will need to run the code snippet below to generate a new `requirements.txt`. 
-You need `pip-tools`for that. If you get errors, upgrade `pip` and `pip-tools` to their latest versions.
+Run `pip-tools` under Python 3.10 to match CI. `--allow-unsafe` includes the hashed `setuptools` dependency of `hidapi` even in environments without preinstalled build tools. Keep this pin compatible with Python 3.9 and out of Specter's runtime dependencies.
 ```sh
-$ pip-compile --generate-hashes requirements.in
+$ pip-compile --allow-unsafe --generate-hashes --upgrade-package setuptools==80.10.2 requirements.in
 ```
 This approach is good for both security and reproducibility.
 

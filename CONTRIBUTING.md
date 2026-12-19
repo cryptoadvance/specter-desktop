@@ -88,7 +88,7 @@ Quick start:
 - **Minimize dependencies** - We're security-conscious and prefer fewer dependencies
 - If you update `requirements.in`, generate the new `requirements.txt`:
   ```sh
-  pip-compile --generate-hashes requirements.in
+  pip-compile --allow-unsafe --generate-hashes --upgrade-package setuptools==80.10.2 requirements.in
   ```
 
 ## Testing

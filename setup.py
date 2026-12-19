@@ -28,7 +28,8 @@ with open("requirements.txt") as f:
 # Filter out comments/hashes
 reqs = []
 for req in install_reqs:
-    if req.startswith("#") or req.startswith("    --hash="):
+    # hidapi needs setuptools in the lock, not a Specter runtime pin.
+    if req.lstrip().lower().startswith(("#", "--hash=", "setuptools==")):
         continue
     reqs.append(str(req).rstrip(" \\"))
 
