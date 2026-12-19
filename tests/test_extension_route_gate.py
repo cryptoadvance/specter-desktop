@@ -3,6 +3,36 @@
 from flask import Blueprint
 from flask_login import login_user, logout_user
 from unittest.mock import patch, Mock
+from types import SimpleNamespace
+
+
+def test_registration_does_not_auto_enroll_bundled_addons(app_no_node):
+    """Opt-out/mandatory metadata cannot silently become user consent."""
+    app = app_no_node
+    manager = app.specter.service_manager
+    manager._services["fake-opt-out"] = SimpleNamespace(
+        id="fake-opt-out", optionality="opt_out"
+    )
+    manager._services["fake-mandatory"] = SimpleNamespace(
+        id="fake-mandatory", optionality="mandatory"
+    )
+    existing = app.specter.user_manager.create_user(
+        "previous_selection", "previous_selection", "password", {}
+    )
+    existing.add_service("previously-selected")
+    app.config["WTF_CSRF_ENABLED"] = False
+    with patch("cryptoadvance.specter.server_endpoints.auth.rate_limit"), patch.object(
+        app.specter.otp_manager, "validate_new_user_otp", return_value=True
+    ), patch.object(app.specter.otp_manager, "remove_new_user_otp"):
+        response = app.test_client().post(
+            "/auth/register",
+            data={"username": "fresh_optin", "password": "password", "otp": "test"},
+        )
+    assert response.status_code == 302, response.data
+    fresh = app.specter.user_manager.get_user_by_username("fresh_optin")
+    assert fresh is not None
+    assert fresh.services == []
+    assert existing.services == ["previously-selected"]
 
 
 def test_extension_route_gate_isolates_users_and_keeps_catalog(app_no_node):
