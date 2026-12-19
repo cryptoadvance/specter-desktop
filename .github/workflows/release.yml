@@ -28,6 +28,13 @@ jobs:
         with:
           fetch-depth: 0  # setuptools_scm needs full history
 
+      # Give the sdist and wheel build a stable source timestamp as well.
+      - name: Set pip package build epoch
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          test "$SOURCE_DATE_EPOCH" -gt 0
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -148,7 +155,7 @@ jobs:
       - name: Install and build
         shell: bash
         run: |
-          pip install virtualenv
+          pip install virtualenv==20.35.4
           virtualenv --python=python${{ env.PYTHON_VERSION }} .buildenv
           source .buildenv/Scripts/activate
           pip install colorama  # Windows-only transitive dep of click, not in requirements.txt
