@@ -284,50 +284,10 @@ class LiquidRPC(BitcoinRPC):
     def walletprocesspsbt(self, psbt, *args, **kwargs):
         try:
             if self.getwalletinfo().get("private_keys_enabled", False):
-                psbt = to_canonical_pset(
-                    psbt, preserve_blinded_output=self._verified_owned_blinded_output
-                )
+                psbt = to_canonical_pset(psbt)
         except Exception as e:
-            # Never forward an uncleaned PSET after a verification failure.
-            raise RpcError(f"Failed to clean psbt: {e}") from e
+            logger.warn(f"Failed to clean psbt: {e}")
         return super().__getattr__("walletprocesspsbt")(psbt, *args, **kwargs)
-
-    def _verified_owned_blinded_output(self, out):
-        """Keep explicit data only when this wallet can independently unblind it.
-
-        Neither a PSET's claimed blinding pubkey nor its explicit amount/asset
-        proves ownership or authenticates the claims against the commitments.
-        """
-        try:
-            if not all(
-                x is not None
-                for x in (
-                    out.value,
-                    out.asset,
-                    out.value_blinding_factor,
-                    out.asset_blinding_factor,
-                    out.range_proof,
-                    out.ecdh_pubkey,
-                )
-            ):
-                return False
-            network = get_network(self.getblockchaininfo()["chain"])
-            address = out.script_pubkey.address(network)
-            if not self.getaddressinfo(address).get("ismine", False):
-                return False
-            key = slip77.blinding_key(self.master_blinding_key, out.script_pubkey)
-            value, asset, vbf, abf, *_ = out.blinded_vout.unblind(key.secret)
-            if (value, asset, vbf, abf) != (
-                out.value,
-                out.asset,
-                out.value_blinding_factor,
-                out.asset_blinding_factor,
-            ):
-                return False
-            return out.verify()
-        except Exception:
-            # Unknown or unprovable outputs retain the existing stripping rule.
-            return False
 
     def finalizepsbt(self, psbt, *args, **kwargs):
         psbt = to_canonical_pset(psbt)

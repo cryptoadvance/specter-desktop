@@ -59,11 +59,3 @@ jobs:
         run: |
           ./pyinstaller/dist/specterd --help
           ./pyinstaller/dist/specterd server --help
-
-      - name: Retain Linux specterd for disposable runtime testing
-        uses: actions/upload-artifact@v4
-        with:
-          name: specterd-linux-${{ github.event.pull_request.head.sha }}
-          path: pyinstaller/dist/specterd
-          if-no-files-found: error
-          retention-days: 7

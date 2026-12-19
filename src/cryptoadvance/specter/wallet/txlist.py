@@ -1,7 +1,6 @@
 """
 Manages the list of transactions for the wallet
 """
-
 import json
 import logging
 import math
@@ -417,14 +416,6 @@ class WalletAwareTxItem(TxItem):
         outputs: List[SpecterOutputScope] = self.psbt.outputs
         any_inputs_mine = any([inp.is_mine for inp in inputs])
         any_outputs_mine = any([out.is_mine for out in outputs])
-        # Watch-only Core wallets may return no output BIP32 derivations from
-        # walletprocesspsbt. In that case the descriptor cannot recognize an
-        # otherwise known receiving address. Only trust addresses already
-        # recorded by this wallet, not arbitrary transaction metadata.
-        if not any_outputs_mine:
-            any_outputs_mine = any(
-                out.address in self._addresses for out in outputs if out.address
-            )
         self["ismine"] = any_inputs_mine or any_outputs_mine
         return self["ismine"]
 
