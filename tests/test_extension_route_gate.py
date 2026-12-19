@@ -2,7 +2,7 @@
 
 from flask import Blueprint
 from flask_login import login_user, logout_user
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 
 def test_extension_route_gate_isolates_users_and_keeps_catalog(app_no_node):
@@ -109,3 +109,25 @@ def test_core_service_routes_do_not_require_addon_opt_in(app_no_node):
         with app.test_request_context(f"/gate-test/{service_id}/view"):
             assert request.blueprint == bp.name
             assert require_extension_opt_in() is None
+
+
+def test_internal_notifications_websocket_request_is_not_redirected(app_no_node):
+    """The broadcaster has no session; its websocket route must reach the view.
+
+    This tests Flask dispatch with a simulated blueprint, not a real websocket
+    handshake or background thread. The fixture does not load notifications.
+    """
+    app = app_no_node
+    app.config["LOGIN_DISABLED"] = False
+    server = Mock(return_value="websocket reached")
+    bp = Blueprint("notification_dispatch_test", __name__)
+    bp.add_url_rule("/websocket", "websocket", lambda: server())
+    app.register_blueprint(bp, url_prefix="/svc/notifications")
+    app.extensions.setdefault("specter_extension_blueprints", {})[
+        bp.name
+    ] = "notifications"
+    with app.test_client() as client:
+        response = client.get("/svc/notifications/websocket")
+    assert response.status_code == 200
+    assert response.data == b"websocket reached"
+    server.assert_called_once()
