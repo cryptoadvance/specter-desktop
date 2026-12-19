@@ -1,7 +1,5 @@
 from babel.messages import frontend as babel
-from glob import glob
-
-from setuptools import find_namespace_packages, setup
+from setuptools import setup
 
 from setuptools.command.install import install
 
@@ -22,25 +20,12 @@ class InstallWithBabelCompile(install):
         super().run()
 
 
-with open("requirements.txt") as f:
-    install_reqs = f.read().strip().split("\n")
-
-# Filter out comments/hashes
-reqs = []
-for req in install_reqs:
-    # hidapi needs setuptools in the lock, not a Specter runtime pin.
-    if req.lstrip().lower().startswith(("#", "--hash=", "setuptools==")):
-        continue
-    reqs.append(str(req).rstrip(" \\"))
-
 setup(
     package_data={
         "": [
             "translations/*/LC_MESSAGES/messages.mo",
         ]
     },
-    # take METADATA.in into account, include that stuff as well (static/templates)
-    install_requires=reqs,
     cmdclass={
         "install": InstallWithBabelCompile,
         # The rest is convenience but not strictly necessary for the automation:
