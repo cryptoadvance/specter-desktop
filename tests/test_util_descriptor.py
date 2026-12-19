@@ -5,7 +5,6 @@ from cryptoadvance.specter.util.xpub import hash160
 from cryptoadvance.specter.util.base58 import *
 import pytest
 
-
 ### Tests based on https://github.com/bitcoin-core/HWI/blob/1b1596ac6f4fb1ce47a0d1ca7feb1fc553d08e09/test/test_descriptor.py
 
 
@@ -218,6 +217,47 @@ def test_parse_descriptor_rejects_nonpositive_multisig_threshold(function, thres
     )
     with pytest.raises(SpecterError, match="Multisig threshold must be at least 1"):
         Descriptor.parse(descriptor)
+
+
+@pytest.mark.parametrize("function", ["multi", "sortedmulti"])
+def test_parse_descriptor_rejects_nonnumeric_multisig_threshold(function):
+    with pytest.raises(SpecterError, match="Multisig threshold must be an integer"):
+        Descriptor.parse(f"wsh({function}(a,02{'11' * 32},03{'22' * 32}))")
+
+
+@pytest.mark.parametrize("wrapper,max_keys", [("sh", 15), ("wsh", 16), ("sh-wsh", 16)])
+@pytest.mark.parametrize("function", ["multi", "sortedmulti"])
+def test_parse_descriptor_multisig_key_count_limits(wrapper, max_keys, function):
+    key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+
+    def descriptor(count):
+        inner = f"{function}(1,{','.join([key] * count)})"
+        return f"sh(wsh({inner}))" if wrapper == "sh-wsh" else f"{wrapper}({inner})"
+
+    parsed = Descriptor.parse(descriptor(max_keys))
+    assert parsed is not None
+    assert parsed.multisig_N == max_keys
+    assert parsed.address()
+    with pytest.raises(SpecterError, match="Multisig.*keys|redeemScript"):
+        Descriptor.parse(descriptor(max_keys + 1))
+
+
+def test_parse_descriptor_sh_multisig_redeemscript_size_accounts_for_uncompressed_keys():
+    compressed = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    uncompressed = (
+        compressed[:2].replace("02", "04")
+        + compressed[2:]
+        + "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"
+    )
+
+    def descriptor(compressed_count):
+        return (
+            f"sh(multi(1,{','.join([compressed] * compressed_count + [uncompressed])}))"
+        )
+
+    assert Descriptor.parse(descriptor(13)).multisig_N == 14
+    with pytest.raises(SpecterError, match="redeemScript"):
+        Descriptor.parse(descriptor(14))
 
 
 def test_checksums():
