@@ -207,8 +207,8 @@ Release builds live in `.github/workflows/release.yml` (triggered by tag push). 
 ## Dependencies
 
 ```bash
-# After changing requirements.in:
-pip-compile --generate-hashes requirements.in
+# Python 3.10, pip-tools 7.6.2 (see docs/development.md):
+pip-compile --allow-unsafe --generate-hashes requirements.in
 ```
 
 Hash-pinned requirements for reproducibility and security. Don't bypass `--require-hashes`.
