@@ -90,7 +90,7 @@ class ExtensionManager:
                     f"Extension {clazz.__name__} not activated due to devstatus ( {self.devstatus_threshold} > {clazz.devstatus} )"
                 )
         logger.info("----> finished service processing")
-        self.callback_executor = CallbackExecutor(self.services)
+        self.callback_executor = CallbackExecutor(self.services, enforce_opt_in=True)
         self.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
 
     @classmethod
