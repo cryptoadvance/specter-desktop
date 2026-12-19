@@ -53,7 +53,9 @@ jobs:
   # ─── 2. Build specterd binaries ────────────────────────────────────
   build-specterd-linux:
     name: Build specterd (Linux)
-    runs-on: ubuntu-latest
+    # PyInstaller bundles native libraries from the build host. Keep the
+    # release binary compatible with Ubuntu 24.04 / glibc 2.39.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -265,7 +267,8 @@ jobs:
   build-electron-linux:
     name: Build Electron (Linux)
     needs: build-specterd-linux
-    runs-on: ubuntu-latest
+    # Match the backend's ABI baseline for native Electron dependencies.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
