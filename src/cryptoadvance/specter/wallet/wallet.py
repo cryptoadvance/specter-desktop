@@ -2077,13 +2077,17 @@ class Wallet(AbstractWallet):
             locktime = 0
 
         # Core funds at the requested rate using its signed-size estimate.
-        r = self.rpc.walletcreatefundedpsbt(
+        funding_args = [
             extra_inputs,  # inputs
             [{addresses[i]: amounts[i]} for i in range(len(addresses))],  # outputs
             locktime,
             options,
             True,  # bip32-der
-        )
+        ]
+        if self.manager.bitcoin_core_version_raw >= 320000:
+            # Core 32 defaults to PSBT v2; older releases reject this parameter.
+            funding_args.extend([2, 0])  # transaction version, PSBT version
+        r = self.rpc.walletcreatefundedpsbt(*funding_args)
 
         # Always explicitly fill psbt with any missing fields
         # TODO: Re-evaluate if this is necessary if user is running Bitcoin Core w/BIP-371 support
@@ -2137,8 +2141,12 @@ class Wallet(AbstractWallet):
         """Converts a transaction with txid to PSBT instance"""
         raw_tx = self.gettransaction(txid)["hex"]
         # fill derivation info
+        conversion_args = [raw_tx, True]
+        if self.manager.bitcoin_core_version_raw >= 320000:
+            # Core 32 also changed converttopsbt's default to PSBT v2.
+            conversion_args.extend([None, 0])  # iswitness heuristic, PSBT v0
         raw_psbt = self.rpc.utxoupdatepsbt(
-            self.rpc.converttopsbt(raw_tx, True),
+            self.rpc.converttopsbt(*conversion_args),
             [self.recv_descriptor, self.change_descriptor],
         )
         return self.PSBTCls(
