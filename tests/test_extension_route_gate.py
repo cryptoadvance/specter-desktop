@@ -4,6 +4,7 @@ from flask import Blueprint
 from flask_login import login_user, logout_user
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
+import re
 from cryptoadvance.specter.managers.service_manager.callback_executor import (
     CallbackExecutor,
 )
@@ -207,3 +208,109 @@ def test_internal_notifications_websocket_request_is_not_redirected(app_no_node)
     assert response.status_code == 200
     assert response.data == b"websocket reached"
     server.assert_called_once()
+
+
+def test_chooser_post_requires_login_csrf_and_installed_id(app_no_node):
+    app = app_no_node
+    app.config.update(LOGIN_DISABLED=False, WTF_CSRF_ENABLED=True)
+    app.login_manager.session_protection = None
+    app.specter.config["auth"]["method"] = "usernamepassword"
+
+    class ListedAddon:
+        devstatus = "prod"
+        id = "optin-chooser-test"
+        icon = None
+        name = "Chooser test"
+        desc = "Installed extension"
+
+        def inject_in_basejinja_head(self):
+            return ""
+
+        def inject_in_basejinja_body_top(self):
+            return ""
+
+        def inject_in_basejinja_body_bottom(self):
+            return ""
+
+    app.specter.service_manager._services[ListedAddon.id] = ListedAddon()
+    manager = app.specter.user_manager
+    alice = manager.create_user("chooser_alice", "chooser_alice", "password", {})
+    bob = manager.create_user("chooser_bob", "chooser_bob", "password", {})
+    path = "/services/choose/optin-chooser-test/selection"
+    client = app.test_client()
+    assert client.get(path).status_code in (302, 405)  # app redirects 405 to error page
+    assert client.post(path, data={"action": "enable"}).status_code in (
+        302,
+        400,
+    )  # CSRF
+    assert alice.services == []
+
+    # Login itself is CSRF-protected; obtain its token from the real form.
+    login_page = client.get("/auth/login")
+    token = re.search(rb'name="csrf_token" value="([^"]+)', login_page.data).group(1)
+    anonymous = client.post(path, data={"csrf_token": token, "action": "enable"})
+    assert anonymous.status_code == 302
+    assert "/auth/login" in anonymous.headers["Location"]
+    assert alice.services == []
+    assert (
+        client.post(
+            "/auth/login",
+            data={
+                "username": alice.username,
+                "password": "password",
+                "csrf_token": token,
+            },
+        ).status_code
+        == 302
+    )
+    page = client.get("/services/choose")
+    assert page.status_code == 200, page.data[:500]
+    assert b"optin-chooser-test/selection" in page.data
+    assert b"Not selected" in page.data
+    token = re.search(rb'name="csrf_token" value="([^"]+)', page.data).group(1)
+    rejected = client.post(path, data={"action": "enable"})
+    assert (
+        rejected.status_code == 302
+        and rejected.headers["Location"].endswith("/services/choose") is False
+    )
+    assert alice.services == []
+    assert (
+        client.post(path, data={"csrf_token": token, "action": "wrong"}).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/services/choose/notifications/selection",
+            data={"csrf_token": token, "action": "disable"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/services/choose/absent/selection",
+            data={"csrf_token": token, "action": "enable"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(path, data={"csrf_token": token, "action": "enable"}).status_code
+        == 302
+    )
+    assert alice.services == [ListedAddon.id]
+    assert bob.services == []
+    with client.session_transaction() as session:
+        session["_user_id"] = bob.id
+    assert b"Not selected" in client.get("/services/choose").data
+    assert bob.services == []
+    with client.session_transaction() as session:
+        session["_user_id"] = alice.id
+    assert (
+        b"Selected; extension startup may require a manual restart"
+        in client.get("/services/choose").data
+    )
+    assert (
+        client.post(path, data={"csrf_token": token, "action": "disable"}).status_code
+        == 302
+    )
+    assert alice.services == []
+    assert bob.services == []

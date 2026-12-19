@@ -52,7 +52,38 @@ def choose():
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,
         services=app.specter.service_manager.services_sorted,
+        selected_services=(
+            current_user.services if current_user.is_authenticated else []
+        ),
+        can_select=current_user.is_authenticated and not app.config["LOGIN_DISABLED"],
     )
+
+
+@services_endpoint.route("/choose/<service_id>/selection", methods=["POST"])
+@login_required
+def select_service(service_id):
+    """Save this user's choice; never initialize an extension or restart here.
+
+    Flask-WTF's application-wide CSRF protection checks this POST before dispatch.
+    """
+    if app.config["LOGIN_DISABLED"]:
+        return "Password-protected authentication is required", 403
+    if service_id in {"notifications", "spectrum", "devhelp"}:
+        return "Core service cannot be selected here", 400
+    try:
+        app.specter.service_manager.get_service(service_id)
+    except ExtensionException:
+        return "Unknown service", 404
+
+    action = request.form.get("action")
+    if action == "enable":
+        current_user.add_service(service_id)
+    elif action == "disable":
+        # Do not use delete_service_from_user: that also erases encrypted data.
+        current_user.remove_service(service_id)
+    else:
+        return "Invalid action", 400
+    return redirect(url_for("services_endpoint.choose"))
 
 
 @services_endpoint.route(
