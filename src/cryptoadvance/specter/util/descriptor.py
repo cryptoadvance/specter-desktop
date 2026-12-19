@@ -188,12 +188,36 @@ class Descriptor:
                 bare_pubkeys = [k for k in base_keys if k[:2] in ["02", "03", "04"]]
                 if len(bare_pubkeys) == len(keys):
                     keys.sort(key=lambda x: x if "]" not in x else x.split("]")[1])
-            multisig_M = desc.split(",")[0].split("(")[-1]
+            threshold = desc.split(",")[0].split("(")[-1]
+            try:
+                multisig_M = int(threshold)
+            except ValueError:
+                raise SpecterError("Multisig threshold must be an integer.") from None
             multisig_N = len(keys)
-            if int(multisig_M) > multisig_N:
+            if multisig_M < 1:
                 raise SpecterError(
-                    f"Multisig threshold cannot be larger than the number of keys. Threshold is {int(multisig_M)} but only {multisig_N} keys specified."
+                    f"Multisig threshold must be at least 1. Threshold is {multisig_M}."
                 )
+            if multisig_M > multisig_N:
+                raise SpecterError(
+                    f"Multisig threshold cannot be larger than the number of keys. Threshold is {multisig_M} but only {multisig_N} keys specified."
+                )
+            # Bitcoin consensus allows 20 keys, but embit.script.multisig (used
+            # by scriptpubkey) can only encode OP_1 through OP_16. Reject
+            # descriptors we cannot actually derive instead of accepting them.
+            if multisig_N > 16:
+                raise SpecterError("Multisig cannot have more than 16 keys.")
+            if sh:
+                # Bare P2SH pushes the multisig script itself (520-byte stack limit).
+                # xpubs derive compressed keys; explicit 04 pubkeys are 65 bytes.
+                pubkeys = [key.split("]", 1)[-1] for key in keys]
+                redeem_script_size = 3 + sum(
+                    66 if key.startswith("04") else 34 for key in pubkeys
+                )
+                if redeem_script_size > 520:
+                    raise SpecterError(
+                        "Multisig redeemScript exceeds the 520-byte P2SH limit."
+                    )
         else:
             keys = [desc.split("(")[-1].split(")", 1)[0]]
 
@@ -358,7 +382,7 @@ class Descriptor:
                 keys.append(derive_pubkey(key, self.path_suffix[i], idx))
             if self.sort_keys:
                 keys = sorted(keys)
-            sc = script.multisig(int(self.multisig_M), keys)
+            sc = script.multisig(self.multisig_M, keys)
             if self.sh:
                 return script.p2sh(sc)
             elif self.sh_wsh:
