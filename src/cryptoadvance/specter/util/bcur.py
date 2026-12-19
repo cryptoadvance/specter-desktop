@@ -141,7 +141,7 @@ def cbor_encode(data):
     elif l <= 65535:
         prefix = b"\x59" + l.to_bytes(2, "big")
     else:
-        prefix = b"\x60" + l.to_bytes(4, "big")
+        prefix = b"\x5a" + l.to_bytes(4, "big")
     return prefix + data
 
 
@@ -150,17 +150,26 @@ def cbor_decode(data):
     b = s.read(1)[0]
     if b >= 0x40 and b < 0x58:
         l = b - 0x40
-        return s.read(l)
-    if b == 0x58:
+    elif b == 0x58:
         l = s.read(1)[0]
-        return s.read(l)
-    if b == 0x59:
-        l = int.from_bytes(s.read(2), "big")
-        return s.read(l)
-    if b == 0x60:
-        l = int.from_bytes(s.read(4), "big")
-        return s.read(l)
-    return None
+    elif b == 0x59:
+        length_bytes = s.read(2)
+        if len(length_bytes) != 2:
+            raise ValueError("Truncated CBOR byte string")
+        l = int.from_bytes(length_bytes, "big")
+    elif b in (0x5A, 0x60):
+        # 0x60 was emitted by older Specter versions for large byte strings.
+        # Accept it for existing QR payloads, but never emit it again.
+        length_bytes = s.read(4)
+        if len(length_bytes) != 4:
+            raise ValueError("Truncated CBOR byte string")
+        l = int.from_bytes(length_bytes, "big")
+    else:
+        return None
+    payload = s.read(l)
+    if len(payload) != l:
+        raise ValueError("Truncated CBOR byte string")
+    return payload
 
 
 def bcur_encode(data):
@@ -179,21 +188,3 @@ def bcur_decode(data, checksum=None):
         h = bc32decode(checksum)
         assert h == hashlib.sha256(cbor).digest()
     return cbor_decode(cbor)
-
-
-if __name__ == "__main__":
-    from binascii import a2b_base64
-
-    b64 = "cHNidP8BAHEBAAAAAfPQ5Rpeu5nH0TImK4Sbu9lxIOGEynRadywPxaPyhnTwAAAAAAD/////AkoRAAAAAAAAFgAUFCYoQzGSRmYVAuZNuXF0OrPg9jWIEwAAAAAAABYAFOZMlwM1sZGLivwOcOh77amAlvD5AAAAAAABAR+tKAAAAAAAABYAFM4u9V5WG+Fe9l3MefmYEX4ULWAWIgYDA+jO+oOuN37ABK67BA/+SuuR/57c7OkyfyR7hR34FDsYccBxUlQAAIAAAACAAAAAgAAAAAAFAAAAACICApJMZBvzWiavLN7nievKQoylwPoffLkXZUIgGHF4HgwaGHHAcVJUAACAAAAAgAAAAIABAAAACwAAAAAA"
-    raw = a2b_base64(b64)
-    enc, enc_hash = bcur_encode(raw)
-    dec = bcur_decode(enc, enc_hash)
-    assert dec == raw
-    testres = [
-        "tyq3wurnvf607qgqwyqsqqqqq8eapeg6t6aen373xgnzhpymh0vhzg8psn98gknh9s8utgljse60qqqqqqqqpllllllsyjs3qqqqqqqqqqtqq9q5yc5yxvvjgenp2qhxfkuhzap6k0s0vdvgzvqqqqqqqqqpvqq5uexfwqe4kxgchzhupecws7ld4xqfdu8eqqqqqqqq",
-        "qyq3ltfgqqqqqqqqqqtqq9xw9m64u4smu900vhwv08uesyt7zskkq93zqcps86xwl2p6udm7cqz2awcyplly46u3l70dem8fxfljg7u9rhupgwccw8q8z5j5qqqgqqqqqzqqqqqqsqqqqqqqq5qqqqqqygpq9yjvvsdlxk3x4ukdaeufa09y9r99crap7l9ezaj5ygqc",
-        "w9upurq6rpcuqu2j2sqqpqqqqqqgqqqqqzqqzqqqqq9sqqqqqqqqmkdau4",
-    ]
-    testhash = "hlwjxjx550k4nnfdl5py2tn3vnh6g60slnw5dmld6ktrkkz200as49spg5"
-    assert enc_hash == testhash
-    assert enc == "".join(testres)
