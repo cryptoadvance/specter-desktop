@@ -20,8 +20,9 @@ from fix_devices_and_wallets import create_hot_wallet_device
 def bitcoin_regtest(request):
     # Isolate RPC-only tests from a host's P2P binding (Core 32 may try to
     # listen on the RPC port when the controller supplies legacy -port).
+    # The full suite already runs a shared Core node on RPC port 18543.
     controller = BitcoindPlainController(
-        bitcoind_path="tests/bitcoin/bin/bitcoind", rpcport=18543
+        bitcoind_path="tests/bitcoin/bin/bitcoind", rpcport=18547
     )
     # The existing shared controller's createwallet("") setup fails on 32.1;
     # prepare a disposable named faucet wallet instead of changing that fixture.
