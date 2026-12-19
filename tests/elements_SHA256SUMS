@@ -1,22 +1,18 @@
-# Trusted reference: plaintext hashes extracted from the clearsigned
-# SHA256SUMS.asc published with elements-0.21.0.2.
-# Provenance:
-#   Source URL:     https://github.com/ElementsProject/elements/releases/download/elements-0.21.0.2/SHA256SUMS.asc
-#   Clearsigned:    yes (PGP-SIGNED-MESSAGE, Hash: SHA256)
-#   Verified on:    2026-04-15
-#   Verified by:    Good signature from Steven Roose <steven@stevenroose.org>
-#                     primary fingerprint  8CC974D9CFD034DCEED213B02A57E0A610D7F19C
-#                     signing subkey       DE10E82629A8CAD55B700B972F2A88D7F8D68E87
-#   Key sourced from: hkps://keyserver.ubuntu.com (search 0x2F2A88D7F8D68E87)
-# Do not edit the hash lines below — they are the on-disk trust anchor compared
-# against downloaded tarballs by tests/install_noded.sh::verify_binary.
-06de6cd39f00a8b5604f2baa6203c08358762b99560bec6ad90a65bc22fadf6f  elements-elements-0.21.0.2-aarch64-linux-gnu.tar.gz
-d263ed2182f55d0d08013f005f8db3d8d16c5f2a8e954b93f7938ceadd3798e0  elements-elements-0.21.0.2-arm-linux-gnueabihf.tar.gz
-bbeac447c8947cb6788cc5d3f8e8eade82d9d03b159992fa22f4a0198ebd8a60  elements-elements-0.21.0.2-osx64.tar.gz
-f7774aba06a4b4a3708be96774cd9e993fc58998f91a1a8cf9b692a9f888f89f  elements-elements-0.21.0.2-osx-unsigned.dmg
-9cdc53b1f81a8c2f3e4b04d80de04ca1cc182d018c0c4fef1aaaf6dcc87f5b42  elements-elements-0.21.0.2-osx-unsigned.tar.gz
-cf3e2d6fc0811a3dd1e1ace640a62319af35443c76a404caf4f26674197c8059  elements-elements-0.21.0.2-riscv64-linux-gnu.tar.gz
-a3ec010bd10e8b5947030e6b846069084056418a7a1e111c0d2634a65662e53e  elements-elements-0.21.0.2-win64-setup-unsigned.exe
-7a8f427be448eaa89f87c31cce705069c2d9528cf54fdd838c104f1257f800d4  elements-elements-0.21.0.2-win64.zip
-4863ee842d13bbb0255c2002ccc07f170b87717589a3493805944579a4af6745  elements-elements-0.21.0.2-win-unsigned.tar.gz
-3018116794429b77ce0dd7436c2906f8be4eb5d6163b8451c5ce7e7bedad152b  elements-elements-0.21.0.2-x86_64-linux-gnu.tar.gz
+# https://github.com/ElementsProject/elements/releases/download/elements-23.3.4/SHA256SUMS.asc
+# Verified with Pablo Greco, BD0F3062F87842410B06A0432F656B0610604482
+ee20cc20302bf7a41a063241f59f17a0a2e4d18479c2fff9cbdbfc6c25919510  elements-23.3.4-aarch64-linux-gnu.tar.gz
+087634e48dd69b5f3385d5c3749836f2eb0cb841124e99eb87b71d9a168932c0  elements-23.3.4-arm64-apple-darwin.tar.gz
+ff158723ee4f330b8c3a2ff970e4e5c89aead2149cee6671a9124148be4dab90  elements-23.3.4-arm64-apple-darwin-unsigned.dmg
+ea50c4ef54220180699ef18eaba46df7d93fdd828d6e175f5c2f02b20c683b3e  elements-23.3.4-arm64-apple-darwin-unsigned.tar.gz
+a0515bcc0b0e92a24d40e4a923abad34082e7f1fd78a17efd09f7a71cf3d4073  elements-23.3.4-arm-linux-gnueabihf.tar.gz
+6aea7218de4c85a70f051ac60f9bf25f0d336a1105523bae38afb6a2032c1eec  elements-23.3.4-powerpc64le-linux-gnu.tar.gz
+1274befb196d0e6372bf8225a76cce4dfe2f0ee3580998b6f9a8db82ad883b2f  elements-23.3.4-powerpc64-linux-gnu.tar.gz
+84cf62080b7632a44ed697a8c9a43d7af4a3d3c0a4b2ab14b1a063df06070946  elements-23.3.4-riscv64-linux-gnu.tar.gz
+7905f238e80716cf02210367b849d7262ccbf858b4f7d382b4fb24e5222928bc  elements-23.3.4.tar.gz
+fa095ce133b4f9008d162ae63cb02aaed52cc46c7cbaad2daa36dc2e4c634b81  elements-23.3.4-win64-setup-unsigned.exe
+d7839d53cc47f637eac4d87aff0e51210e02fd2f73ff355818ada4a9d2223be5  elements-23.3.4-win64-unsigned.tar.gz
+a800f2a22bd928a16b109a2209a1e8aa3e04d65e2817c01a4426677b62f5c946  elements-23.3.4-win64.zip
+50df4597eb9fe619e12032356cbc66ad3cb96f839f0d15b5af1c88adb17c91e5  elements-23.3.4-x86_64-apple-darwin.tar.gz
+4473ee77c052c608232a2c779171441fb62048e50a95512d455173162a8ce1de  elements-23.3.4-x86_64-apple-darwin-unsigned.dmg
+e5989849e0bbd780a5b2ee9d2dc36d5aaf0cfde4b84281c6f04e582168adee48  elements-23.3.4-x86_64-apple-darwin-unsigned.tar.gz
+a758151ace3f21008ab162067ffce9e0e526a1b5d55995e2c30d9cd7ccda41a0  elements-23.3.4-x86_64-linux-gnu.tar.gz
