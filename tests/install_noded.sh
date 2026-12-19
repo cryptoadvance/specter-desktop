@@ -33,7 +33,7 @@ function maybe_update {
     UPSTREAM=origin/master
     LOCAL=$(git describe --all | sed 's/heads\///' | sed 's/tags\///') # gives either a tag or "master" 
     cd ..
-    PINNED=$(calc_pytestinit_nodeimpl_version $node_impl)
+    PINNED=$(calc_pytestinit_nodeimpl_version "$node_impl") || return 2
     cd bitcoin
 
     # the version in pyproject.toml is (also) used to check the version via getnetworkinfo()["subversion"]
@@ -76,6 +76,16 @@ function calc_pytestinit_nodeimpl_version {
     # addopts = --bitcoind-version v22.0 --elementsd-version v0.20.99
     # special treatments for bitcoin and elements necessary, see below
     local node_impl=$1
+    # Keep the default CI pin; a dedicated job may select another Core release.
+    # Validate before this value is used as a git revision or download URL.
+    if [ "$node_impl" = "bitcoin" ] && [ -n "${BITCOIND_VERSION:-}" ]; then
+        if [[ ! "$BITCOIND_VERSION" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "ERROR: BITCOIND_VERSION must be a release tag such as v32.1" >&2
+            return 2
+        fi
+        echo "$BITCOIND_VERSION"
+        return 0
+    fi
     if cat ../pyproject.toml | grep -q "${node_impl}d-version" ; then
         # in this case, we use the expected version from the test also as the tag to be checked out
         # i admit that this is REALLY ugly. Happy for any recommendations to do that more easy
@@ -409,7 +419,7 @@ function sub_binary {
     START=$(date +%s)
     check_binary_prerequisites
     # todo: Parametrize this
-    version=$(calc_pytestinit_nodeimpl_version $node_impl)
+    version=$(calc_pytestinit_nodeimpl_version "$node_impl") || return 2
     echo "    --> install version $version"
     # remove the v-prefix
     version=$(echo $version | sed -e 's/v//')
