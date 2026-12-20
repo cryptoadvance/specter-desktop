@@ -5,6 +5,7 @@ from pathlib import PosixPath, Path
 from types import SimpleNamespace
 import os
 from unittest.mock import MagicMock
+from unittest.mock import patch
 from flask import Flask
 from cryptoadvance.specter.managers.service_manager import ExtensionManager
 from cryptoadvance.specter.services.callbacks import after_serverpy_init_app
@@ -48,6 +49,26 @@ def test_global_service_flag_alone_must_not_create_addon_storage(tmp_path):
     # user has selected this extension. No user consent is represented here.
     CatalogExtension(active=True, specter=specter)
     assert not (tmp_path / "extensions" / "catalog-only").exists()
+
+
+def test_disabled_addon_does_not_register_device_classes(mock_specter, mock_flaskapp):
+    # Electrum declares a device module. A global flag without a consenting
+    # user must not import/register that module during catalog discovery.
+    mock_flaskapp.config["EXTENSION_LIST"] = [
+        "cryptoadvance.specterext.electrum.service"
+    ]
+    mock_specter.config = {"services": ["electrum"]}
+    mock_specter.user_manager.users = [SimpleNamespace(services=[])]
+    with mock_flaskapp.app_context(), patch.object(
+        ExtensionManager, "register_blueprint_for_ext"
+    ), patch.object(ExtensionManager, "register_devices_from_ext") as register:
+        ExtensionManager(mock_specter, "prod")
+        register.assert_not_called()
+        mock_specter.user_manager.users = [
+            SimpleNamespace(services=["electrum"])
+        ]
+        ExtensionManager(mock_specter, "prod")
+        register.assert_called_once()
 
 
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
