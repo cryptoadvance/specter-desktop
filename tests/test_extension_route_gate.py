@@ -167,6 +167,46 @@ def test_extension_route_gate_real_authenticated_requests(app_no_node):
     assert client.get("/optin-real/view").status_code == 403
 
 
+def test_template_injection_requires_current_user_opt_in(app_no_node):
+    from flask import render_template
+
+    app = app_no_node
+    app.config["LOGIN_DISABLED"] = False
+    manager = app.specter.user_manager
+    alice = manager.create_user("inject_alice", "inject_alice", "password", {})
+    bob = manager.create_user("inject_bob", "inject_bob", "password", {})
+    addon = SimpleNamespace(id="inject_probe")
+    slots = ("head", "body_top", "body_bottom")
+    hooks = {}
+    for slot in slots:
+        hook = Mock(return_value=f'<script type="application/json">"{slot}"</script>')
+        setattr(addon, f"inject_in_basejinja_{slot}", hook)
+        hooks[slot] = hook
+
+    def check_render(user, enabled):
+        with app.test_request_context("/"):
+            assert login_user(user)
+            for slot, hook in hooks.items():
+                hook.reset_mock()
+                html = render_template(
+                    f"services/inject_in_basejinja_{slot}.jinja", specter=app.specter
+                )
+                if enabled:
+                    hook.assert_called_once_with()
+                    assert hook.return_value in html
+                else:
+                    hook.assert_not_called()
+                    assert hook.return_value not in html
+            logout_user()
+
+    with patch.dict(app.specter.service_manager.services, {addon.id: addon}):
+        alice.add_service(addon.id)
+        check_render(alice, True)
+        check_render(bob, False)
+        alice.remove_service(addon.id)
+        check_render(alice, False)
+
+
 def test_core_service_routes_do_not_require_addon_opt_in(app_no_node):
     app = app_no_node
     from cryptoadvance.specter.server_endpoints.controller import (
