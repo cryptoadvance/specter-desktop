@@ -221,8 +221,9 @@ class ExtensionManager:
         from cryptoadvance.specter.devices import __all__ as all_devices
 
         for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+            if device_class not in all_devices:
+                all_devices.append(device_class)
+                logger.debug(f"  Loaded Device {device_class}")
 
     @classmethod
     def register_callbacks_from_ext(cls, ext):
@@ -256,7 +257,7 @@ class ExtensionManager:
         for module in thing_modules:
             try:
                 classes.extend(
-                    get_classlist_of_type_clazz_from_modulelist(Device, [module])
+                    get_classlist_of_type_clazz_from_modulelist(thing_class, [module])
                 )
             except ModuleNotFoundError:
                 raise SpecterError(
@@ -272,11 +273,7 @@ class ExtensionManager:
                     But that module doesn't contain any devices.
             """
             )
-        from cryptoadvance.specter.devices import __all__ as all_devices
-
-        for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+        return classes
 
     @classmethod
     def configure_service_for_module(cls, clazz):
