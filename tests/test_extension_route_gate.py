@@ -53,6 +53,42 @@ def test_callbacks_are_user_scoped_or_process_global(app_no_node):
         )
 
 
+def test_disabled_addon_cannot_schedule_background_work(app_no_node):
+    from flask_apscheduler import APScheduler
+
+    manager = app_no_node.specter.service_manager
+    scheduler = APScheduler()
+
+    def probe(service_id):
+        service = Mock(id=service_id)
+
+        def on_start(scheduler):
+            scheduler.add_job(
+                id=service.id, func=service.tick, trigger="interval", seconds=5
+            )
+
+        service.callback_after_serverpy_init_app.side_effect = on_start
+        return service
+
+    addon = probe("optin-test")
+    core = probe("notifications")
+    with patch.object(
+        CallbackExecutor, "services_sorted", property(lambda self: [addon, core])
+    ):
+        manager.execute_ext_callbacks(
+            callbacks.after_serverpy_init_app, scheduler=scheduler
+        )
+
+    # Run pending jobs synchronously: no scheduler thread or timing assumptions.
+    jobs = scheduler.get_jobs()
+    assert [job.id for job in jobs] == [core.id]
+    for job in jobs:
+        job.func(*job.args, **job.kwargs)
+    core.tick.assert_called_once_with()
+    addon.callback_after_serverpy_init_app.assert_not_called()
+    addon.tick.assert_not_called()
+
+
 def test_registration_does_not_auto_enroll_bundled_addons(app_no_node):
     """Opt-out/mandatory metadata cannot silently become user consent."""
     app = app_no_node
