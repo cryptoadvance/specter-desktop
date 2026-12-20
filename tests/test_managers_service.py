@@ -28,19 +28,16 @@ def test_disabled_extension_discovery_does_not_create_storage(tmp_path):
 
     enabled = CatalogExtension(active=True, specter=specter)
     assert enabled.data_folder == str(folder)
+    assert not folder.exists()
+    assert enabled.ensure_data_folder() == str(folder)
     assert folder.is_dir()
+    (folder / "existing.txt").write_text("retained")
+    enabled.ensure_data_folder()
+    assert (folder / "existing.txt").read_text() == "retained"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Global services flag still creates extension storage without any user opt-in (#2793)",
-)
 def test_global_service_flag_alone_must_not_create_addon_storage(tmp_path):
-    """An admin-wide setting must not authorize per-user runtime side effects.
-
-    This is a deliberately failing acceptance regression until startup can
-    distinguish an installed catalog entry from an opted-in runtime service.
-    """
+    """An admin-wide setting must not authorize per-user runtime side effects."""
 
     class CatalogExtension(Extension):
         id = "catalog-only"
