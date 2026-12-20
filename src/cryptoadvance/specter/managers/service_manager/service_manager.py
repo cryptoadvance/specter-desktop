@@ -98,7 +98,8 @@ class ExtensionManager:
         """Register devices after user loading, before per-user managers initialize."""
         for ext in self._services.values():
             if ext.id in {"notifications", "spectrum", "devhelp"} or any(
-                ext.id in (user.services or []) for user in self.specter.user_manager.users
+                ext.id in (user.services or [])
+                for user in self.specter.user_manager.users
             ):
                 self.register_devices_from_ext(ext)
 
