@@ -31,6 +31,28 @@ def test_disabled_extension_discovery_does_not_create_storage(tmp_path):
     assert folder.is_dir()
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="Global services flag still creates extension storage without any user opt-in (#2793)",
+)
+def test_global_service_flag_alone_must_not_create_addon_storage(tmp_path):
+    """An admin-wide setting must not authorize per-user runtime side effects.
+
+    This is a deliberately failing acceptance regression until startup can
+    distinguish an installed catalog entry from an opted-in runtime service.
+    """
+
+    class CatalogExtension(Extension):
+        id = "catalog-only"
+        name = "Catalog only"
+
+    specter = SimpleNamespace(data_folder=str(tmp_path))
+    # ExtensionManager passes active=True for config['services'] even if no
+    # user has selected this extension. No user consent is represented here.
+    CatalogExtension(active=True, specter=specter)
+    assert not (tmp_path / "extensions" / "catalog-only").exists()
+
+
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
     ctx = mock_flaskapp.app_context()
     ctx.push()
