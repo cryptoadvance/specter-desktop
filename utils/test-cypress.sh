@@ -205,6 +205,9 @@ function start_specter {
     echo "--> Purging $SPECTER_DATA_FOLDER"
     rm -rf $SPECTER_DATA_FOLDER
   fi
+  # The device and QR specs require Electrum. End the fixture process before
+  # starting a fresh server so startup reads the test admin's saved choice.
+  python3 ./utils/cypress_electrum.py
   echo "--> Starting specter ..."
   python3 -m cryptoadvance.specter $DEBUG server --config $SPECTER_CONFIG --debug > /dev/null &
   specter_pid=$!
