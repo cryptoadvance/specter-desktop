@@ -28,6 +28,13 @@ jobs:
         with:
           fetch-depth: 0  # setuptools_scm needs full history
 
+      # Give the sdist and wheel build a stable source timestamp as well.
+      - name: Set pip package build epoch
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          test "$SOURCE_DATE_EPOCH" -gt 0
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -134,6 +141,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # pip/distlib stamps console-script launchers when it installs them.
+      # Set the epoch before any pip install, not only before PyInstaller.
+      - name: Set Windows build epoch
+        shell: bash
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          test "$SOURCE_DATE_EPOCH" -gt 0
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -141,7 +157,7 @@ jobs:
       - name: Install and build
         shell: bash
         run: |
-          pip install virtualenv
+          pip install virtualenv==20.35.4
           virtualenv --python=python${{ env.PYTHON_VERSION }} .buildenv
           source .buildenv/Scripts/activate
           pip install colorama  # Windows-only transitive dep of click, not in requirements.txt
@@ -160,13 +176,11 @@ jobs:
 
       - name: Build specterd
         shell: bash
-        # PyInstaller 6.11.1 uses SOURCE_DATE_EPOCH for the PE build timestamp.
-        # The commit time is stable across independent builds of the same source.
+        # PyInstaller 6.11.1 also uses the job's SOURCE_DATE_EPOCH for the PE timestamp.
         env:
           PYTHONHASHSEED: '0'
         run: |
           source .buildenv/Scripts/activate
-          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
           test "$SOURCE_DATE_EPOCH" -gt 0
           VERSION=${GITHUB_REF#refs/tags/}
           echo "$VERSION" > pyinstaller/version.txt
