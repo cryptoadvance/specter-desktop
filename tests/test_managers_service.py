@@ -62,12 +62,11 @@ def test_disabled_addon_does_not_register_device_classes(mock_specter, mock_flas
     with mock_flaskapp.app_context(), patch.object(
         ExtensionManager, "register_blueprint_for_ext"
     ), patch.object(ExtensionManager, "register_devices_from_ext") as register:
-        ExtensionManager(mock_specter, "prod")
+        manager = ExtensionManager(mock_specter, "prod")
+        manager.register_selected_devices()
         register.assert_not_called()
-        mock_specter.user_manager.users = [
-            SimpleNamespace(services=["electrum"])
-        ]
-        ExtensionManager(mock_specter, "prod")
+        mock_specter.user_manager.users = [SimpleNamespace(services=["electrum"])]
+        manager.register_selected_devices()
         register.assert_called_once()
 
 
