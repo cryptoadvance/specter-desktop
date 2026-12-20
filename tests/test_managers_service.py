@@ -2,6 +2,7 @@ import logging
 import sys
 import pytest
 from pathlib import PosixPath, Path
+from types import SimpleNamespace
 import os
 from unittest.mock import MagicMock
 from flask import Flask
@@ -11,6 +12,23 @@ from cryptoadvance.specter.services.callbacks import after_serverpy_init_app
 from cryptoadvance.specterext.devhelp.service import DevhelpService
 from cryptoadvance.specterext.devhelp.devices.devhelpdevice import DevhelpDevice
 from cryptoadvance.specterext.electrum.service import ElectrumService
+from cryptoadvance.specter.services.service import Extension
+
+
+def test_disabled_extension_discovery_does_not_create_storage(tmp_path):
+    class CatalogExtension(Extension):
+        id = "catalog-only"
+        name = "Catalog only"
+
+    specter = SimpleNamespace(data_folder=str(tmp_path))
+    disabled = CatalogExtension(active=False, specter=specter)
+    folder = tmp_path / "extensions" / "catalog-only"
+    assert disabled.data_folder == str(folder)
+    assert not folder.exists()
+
+    enabled = CatalogExtension(active=True, specter=specter)
+    assert enabled.data_folder == str(folder)
+    assert folder.is_dir()
 
 
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):

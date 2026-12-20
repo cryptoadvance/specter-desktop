@@ -55,7 +55,9 @@ class Extension:
         self.active = active
         self.specter = specter
         self.data_folder = os.path.join(self.specter.data_folder, "extensions", self.id)
-        if not os.path.exists(self.data_folder):
+        # Discovery instantiates disabled extensions too. Do not mutate storage
+        # merely to show their metadata in the catalog.
+        if self.active and not os.path.exists(self.data_folder):
             logger.info(f"Creating extension data_folder {self.data_folder} ")
             os.makedirs(self.data_folder)
 
