@@ -70,6 +70,33 @@ def test_disabled_addon_does_not_register_device_classes(mock_specter, mock_flas
         register.assert_called_once()
 
 
+def test_selected_devices_load_only_after_consent_without_duplicates(tmp_path):
+    """The selected add-on device becomes available after user loading."""
+    from cryptoadvance.specter.devices import __all__ as all_devices
+
+    user = SimpleNamespace(services=[])
+    manager = ExtensionManager.__new__(ExtensionManager)
+    manager._services = {
+        "electrum": ElectrumService(
+            active=False, specter=SimpleNamespace(data_folder=str(tmp_path))
+        )
+    }
+    manager.specter = SimpleNamespace(user_manager=SimpleNamespace(users=[user]))
+    before = all_devices[:]
+    try:
+        manager.register_selected_devices()
+        assert all_devices == before
+        user.services = ["electrum"]
+        manager.register_selected_devices()
+        from cryptoadvance.specterext.electrum.devices.electrum import Electrum
+
+        assert all_devices.count(Electrum) == 1
+        manager.register_selected_devices()
+        assert all_devices.count(Electrum) == 1
+    finally:
+        all_devices[:] = before
+
+
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
     ctx = mock_flaskapp.app_context()
     ctx.push()
