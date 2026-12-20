@@ -105,6 +105,8 @@ class Specter:
         self.user_manager = UserManager(
             self
         )  # has to come before calling VersionChecker()
+        if hasattr(self, "service_manager"):
+            self.service_manager.register_selected_devices()
 
         # version checker
         # checks for new versions once per hour

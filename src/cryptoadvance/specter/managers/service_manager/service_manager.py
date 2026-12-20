@@ -83,14 +83,8 @@ class ExtensionManager:
                 self.specter.ext[clazz.id] = self._services[clazz.id]
                 # maybe register the blueprint
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
-                # Importing device modules and appending their classes is operational
-                # registration, not catalog discovery. Do not expose add-on devices
-                # merely because a global service flag is set.
-                if clazz.id in {"notifications", "spectrum", "devhelp"} or any(
-                    clazz.id in (user.services or [])
-                    for user in self.specter.user_manager.users
-                ):
-                    self.register_devices_from_ext(self._services[clazz.id])
+                # Device registration needs the users loaded by Specter.initialize().
+                # It is deferred rather than relying on a global service flag.
                 logger.info(f"Extension {clazz.__name__} activated ({clazz.devstatus})")
             else:
                 logger.info(
@@ -99,6 +93,14 @@ class ExtensionManager:
         logger.info("----> finished service processing")
         self.callback_executor = CallbackExecutor(self.services, enforce_opt_in=True)
         self.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
+
+    def register_selected_devices(self):
+        """Register devices after user loading, before per-user managers initialize."""
+        for ext in self._services.values():
+            if ext.id in {"notifications", "spectrum", "devhelp"} or any(
+                ext.id in (user.services or []) for user in self.specter.user_manager.users
+            ):
+                self.register_devices_from_ext(ext)
 
     @classmethod
     def register_blueprint_for_ext(cls, clazz, ext):
