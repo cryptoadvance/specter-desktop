@@ -83,7 +83,14 @@ class ExtensionManager:
                 self.specter.ext[clazz.id] = self._services[clazz.id]
                 # maybe register the blueprint
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
-                self.register_devices_from_ext(self._services[clazz.id])
+                # Importing device modules and appending their classes is operational
+                # registration, not catalog discovery. Do not expose add-on devices
+                # merely because a global service flag is set.
+                if clazz.id in {"notifications", "spectrum", "devhelp"} or any(
+                    clazz.id in (user.services or [])
+                    for user in self.specter.user_manager.users
+                ):
+                    self.register_devices_from_ext(self._services[clazz.id])
                 logger.info(f"Extension {clazz.__name__} activated ({clazz.devstatus})")
             else:
                 logger.info(
