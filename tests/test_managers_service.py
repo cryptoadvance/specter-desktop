@@ -93,6 +93,30 @@ def test_selected_devices_load_only_after_consent_without_duplicates(tmp_path):
         assert all_devices.count(Electrum) == 1
         manager.register_selected_devices()
         assert all_devices.count(Electrum) == 1
+
+        from flask_login import LoginManager, UserMixin, login_user
+        from cryptoadvance.specter.managers.device_manager import DeviceManager
+
+        app = Flask(__name__)
+        app.secret_key = "test"
+        LoginManager(app)
+        dm = DeviceManager(str(tmp_path / "devices"))
+        specter = SimpleNamespace(chain="main", is_liquid=False, node=MagicMock())
+
+        def check_selection(uid, services, visible):
+            with app.test_request_context("/"):
+                account = UserMixin()
+                account.id = uid
+                account.services = services
+                assert login_user(account)
+                assert (Electrum in dm.supported_devices) == visible
+                assert (Electrum in dm.supported_devices_for_chain(specter)) == visible
+
+        check_selection("alice", user.services, True)
+        check_selection("bob", [], False)
+        user.services.clear()
+        check_selection("alice", user.services, False)
+        check_selection("bob", [], False)
     finally:
         all_devices[:] = before
 

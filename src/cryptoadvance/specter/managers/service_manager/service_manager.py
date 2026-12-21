@@ -222,6 +222,8 @@ class ExtensionManager:
 
         for device_class in classes:
             if device_class not in all_devices:
+                if ext.id not in {"notifications", "spectrum", "devhelp"}:
+                    device_class.required_extension_id = ext.id
                 all_devices.append(device_class)
                 logger.debug(f"  Loaded Device {device_class}")
 
