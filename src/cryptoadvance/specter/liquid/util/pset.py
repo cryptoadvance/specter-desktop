@@ -9,7 +9,7 @@ import time
 from cryptoadvance.specter.util.psbt import *
 
 
-def to_canonical_pset(pset: str) -> str:
+def to_canonical_pset(pset: str, preserve_blinded_output=None) -> str:
     """
     Removes unblinded information from the transaction
     so Elements Core can decode it
@@ -26,7 +26,9 @@ def to_canonical_pset(pset: str) -> str:
         inp.asset_blinding_factor = None
 
     for out in tx.outputs:
-        if out.is_blinded:
+        if out.is_blinded and not (
+            preserve_blinded_output is not None and preserve_blinded_output(out)
+        ):
             out.asset = None
             out.asset_blinding_factor = None
             out.value = None
@@ -56,7 +58,7 @@ def get_value(value) -> int:
 
 def get_asset(asset) -> bytes:
     if len(asset) != 32:
-        return (b"\xFF" * 32).hex()  # confidential
+        return (b"\xff" * 32).hex()  # confidential
     return asset[::-1].hex()
 
 
