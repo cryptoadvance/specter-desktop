@@ -51,6 +51,7 @@ from .rpc import (
     get_default_datadir,
 )
 from .managers.service_manager import ExtensionManager
+from .services.inventory import NON_INTERNAL, effective_enabled
 from .services.service import devstatus_alpha, devstatus_beta, devstatus_prod
 from .services import callbacks
 from .specter_error import ExtProcTimeoutException, SpecterError
@@ -496,10 +497,20 @@ class Specter:
     def update_alt_symbol(self, alt_symbol, user):
         self.config_manager.update_alt_symbol(alt_symbol, user)
 
+    def extension_enabled(self, module, extension_id):
+        return effective_enabled(module, extension_id, self.config)
+
     def update_services(self, services):
-        """takes a list of service_names which should be activated"""
-        self.config["services"] = services
-        self._save()
+        """Persist reviewed optional IDs. The caller must authorize the admin."""
+        if not isinstance(services, list) or any(
+            name not in NON_INTERNAL.values() for name in services
+        ):
+            raise ValueError("Expected a list of reviewed non-internal services")
+        selected = sorted(set(services))
+        write_json_file(
+            {**self.config, "services": selected}, self.config_fname, lock=self.lock
+        )
+        self.config["services"] = selected
 
     def update_merkleproof_settings(self, validate_bool):
         if validate_bool is True and self.info.get("pruned") is True:
