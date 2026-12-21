@@ -15,54 +15,54 @@ OZ_TO_G = 28.3495231
 currency_mapping = {
     "usd": {
         "symbol": "$",
-        "support": ["bitstamp", "coindesk", "spotbit_bitstamp", "spotbit_gemini"],
+        "support": ["bitstamp", "coinbase", "spotbit_bitstamp", "spotbit_gemini"],
     },
     "eur": {
         "symbol": "€",
         "support": [
             "bitstamp",
-            "coindesk",
+            "coinbase",
             "spotbit_bitstamp",
             "spotbit_gemini",
         ],
     },
     "gbp": {
         "symbol": "£",
-        "support": ["bitstamp", "coindesk", "spotbit_bitstamp", "spotbit_gemini"],
+        "support": ["bitstamp", "coinbase", "spotbit_bitstamp", "spotbit_gemini"],
     },
     "chf": {
         "symbol": " Fr.",
-        "support": ["coindesk"],
+        "support": ["coinbase"],
     },
     "aud": {
         "symbol": "$",
-        "support": ["coindesk"],
+        "support": ["coinbase"],
     },
     "cad": {
         "symbol": "$",
-        "support": ["coindesk"],
+        "support": ["coinbase"],
     },
-    "nzd": {"symbol": "$", "support": ["coindesk"]},
-    "hkd": {"symbol": "$", "support": ["coindesk"]},
+    "nzd": {"symbol": "$", "support": ["coinbase"]},
+    "hkd": {"symbol": "$", "support": ["coinbase"]},
     "jpy": {
         "symbol": "¥",
         "support": [
-            "coindesk",
+            "coinbase",
         ],
     },
-    "rub": {"symbol": "₽", "support": ["coindesk"]},
-    "ils": {"symbol": "₪", "support": ["coindesk"]},
-    "jod": {"symbol": "د.ا", "support": ["coindesk"]},
-    "twd": {"symbol": "$", "support": ["coindesk"]},
-    "brl": {"symbol": " BRL", "support": ["coindesk"]},
+    "rub": {"symbol": "₽", "support": ["coinbase"]},
+    "ils": {"symbol": "₪", "support": ["coinbase"]},
+    "jod": {"symbol": "د.ا", "support": ["coinbase"]},
+    "twd": {"symbol": "$", "support": ["coinbase"]},
+    "brl": {"symbol": " BRL", "support": ["coinbase"]},
     "xau": {
         "symbol": " oz. ",
-        "support": ["coindesk"],
+        "support": ["coinbase"],
         "weight_unit_convertible": True,
     },
     "xag": {
         "symbol": " oz. ",
-        "support": ["coindesk"],
+        "support": ["coinbase"],
         "weight_unit_convertible": True,
     },
     "xpt": {
@@ -135,14 +135,16 @@ def get_price_at(specter, timestamp="now"):
                             currency, timestamp
                         )
                     ).json()["data"]["ohlc"][0]["close"]
-            elif specter.price_provider.startswith("coindesk"):
+            elif exchange == "coinbase":
                 if timestamp == "now":
-                    price = failsafe_request_get(
-                        requests_session,
-                        f"https://api.coindesk.com/v1/bpi/currentprice/{currency.upper()}.json",
-                    )["bpi"][currency.upper()]["rate_float"]
+                    price = float(
+                        failsafe_request_get(
+                            requests_session,
+                            f"https://api.coinbase.com/v2/prices/BTC-{currency.upper()}/spot",
+                        )["data"]["amount"]
+                    )
                 else:
-                    raise SpecterError("coindesk does not support historic prices")
+                    raise SpecterError("coinbase does not support historic prices")
             elif specter.price_provider.startswith("spotbit"):
                 exchange = specter.price_provider.split("spotbit_")[1].split("_")[0]
 
@@ -189,6 +191,9 @@ def _parse_exchange_currency(exchange_currency):
             raise SpecterError(
                 f"{arr[1]} is not a valid currency. Received: {exchange_currency}"
             )
+        # coindesk retired its API; saved "coindesk_*" settings now use coinbase
+        if arr[0] == "coindesk":
+            return "coinbase", arr[1]
         return arr[0], arr[1]
     elif len(arr) == 3:
         return f"{arr[0]}_{arr[1]}", arr[2]
