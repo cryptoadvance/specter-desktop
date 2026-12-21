@@ -107,8 +107,7 @@ class ExtensionManager:
                 self.specter.ext[clazz.id] = self._services[clazz.id]
                 # maybe register the blueprint
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
-                # Device registration needs the users loaded by Specter.initialize().
-                # It is deferred rather than relying on a global service flag.
+
                 logger.info(f"Extension {clazz.__name__} loaded ({clazz.devstatus})")
             else:
                 logger.info(
@@ -119,12 +118,9 @@ class ExtensionManager:
         self.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
 
     def register_selected_devices(self):
-        """Register devices after user loading, before per-user managers initialize."""
+        """Register globally enabled devices before per-user managers initialize."""
         for ext in self._services.values():
-            if ext.id in {"notifications", "spectrum", "devhelp"} or any(
-                ext.id in (user.services or [])
-                for user in self.specter.user_manager.users
-            ):
+            if self.extension_enabled(ext.id):
                 self.register_devices_from_ext(ext)
 
     @classmethod
@@ -246,8 +242,7 @@ class ExtensionManager:
 
         for device_class in classes:
             if device_class not in all_devices:
-                if ext.id not in {"notifications", "spectrum", "devhelp"}:
-                    device_class.required_extension_id = ext.id
+                device_class.required_extension_id = ext.id
                 all_devices.append(device_class)
                 logger.debug(f"  Loaded Device {device_class}")
 
@@ -405,6 +400,7 @@ class ExtensionManager:
         self.specter.update_services(service_names_active)
         for extension_id, ext in self.services.items():
             ext.active = self.extension_enabled(extension_id)
+        self.register_selected_devices()
 
     def get_service(self, plugin_id: str) -> Extension:
         """get an extension-instance by ID. Raises an ExtensionException if it doesn't find it."""

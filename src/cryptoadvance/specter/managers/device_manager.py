@@ -3,7 +3,7 @@ import json
 import logging
 import pathlib
 from flask_babel import lazy_gettext as _
-from flask_login import current_user
+from ..specter_error import SpecterError
 
 from cryptoadvance.specter.devices.bitcoin_core import BitcoinCore, BitcoinCoreWatchOnly
 
@@ -31,7 +31,8 @@ class DeviceManager:
     """
 
     # of them via json-files in an empty data folder
-    def __init__(self, data_folder):
+    def __init__(self, data_folder, service_manager=None):
+        self.service_manager = service_manager
         self.update(data_folder=data_folder)
 
     def update(self, data_folder=None):
@@ -60,6 +61,11 @@ class DeviceManager:
         return sorted(self.devices.keys())
 
     def add_device(self, name, device_type, keys):
+        device_class = get_device_class(device_type)
+        if device_class not in self.supported_devices or (
+            self.service_manager is not None and device_class.device_type != device_type
+        ):
+            raise SpecterError("Device type unavailable")
         device_alias = create_unique_id(name)
         fullpath = os.path.join(self.data_folder, "%s.json" % device_alias)
         i = 2
@@ -73,9 +79,7 @@ class DeviceManager:
             if key not in non_dup_keys:
                 non_dup_keys.append(key)
         keys = non_dup_keys
-        device = get_device_class(device_type)(
-            name, device_alias, keys, "", fullpath, self
-        )
+        device = device_class(name, device_alias, keys, "", fullpath, self)
         write_device(device, fullpath)
         self.update()  # reload files
         return device
@@ -101,15 +105,15 @@ class DeviceManager:
 
     @property
     def supported_devices(self):
-        # Registration is process-wide; selection belongs to the current user.
-        selected = []
-        if current_user and current_user.is_authenticated:
-            selected = current_user.services or []
+        # Keep registered classes for stored devices, but recheck every new use.
         return [
             cls
             for cls in all_device_classes
             if not getattr(cls, "required_extension_id", None)
-            or cls.required_extension_id in selected
+            or (
+                self.service_manager is not None
+                and self.service_manager.extension_enabled(cls.required_extension_id)
+            )
         ]
 
     def supported_devices_for_chain(self, specter):
