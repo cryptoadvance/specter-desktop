@@ -121,6 +121,63 @@ def test_selected_devices_load_only_after_consent_without_duplicates(tmp_path):
         all_devices[:] = before
 
 
+def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
+    from cryptoadvance.specter.specter import Specter
+    from cryptoadvance.specter.services import ExtensionException
+
+    class Instance:
+        extension_enabled = Specter.extension_enabled
+        data_folder = str(tmp_path)
+        config = {"services": ["stacktrack"]}
+
+        def update_services(self, names):
+            self.config["services"] = names
+
+    class Dynamic(Extension):
+        __module__ = "cryptoadvance.specterext.stacktrack.service"
+        id = "stacktrack"
+        name = "Dynamic"
+        devstatus = "prod"
+
+    class Collision(Dynamic):
+        id = "electrum"
+
+    mock_flaskapp.config.update(
+        EXTENSION_LIST=[
+            ElectrumService.__module__,
+            "cryptoadvance.specterext.faucet.service",
+        ],
+        SERVICES_LOAD_FROM_CWD=True,
+    )
+    with mock_flaskapp.app_context(), patch.object(
+        ExtensionManager, "register_blueprint_for_ext"
+    ) as register, patch.object(
+        ExtensionManager, "configure_service_for_module"
+    ), patch(
+        ExtensionManager.__module__ + ".get_subclasses_for_clazz_in_cwd",
+        return_value=[Dynamic, ElectrumService],
+    ) as dynamic:
+        manager = ExtensionManager(Instance(), "alpha")
+        assert "Unclassified extension stacktrack" in caplog.text
+
+        def active():
+            return {k for k, ext in manager.services.items() if ext.active}
+
+        assert active() == {"electrum"}
+        manager.set_active_services(["faucet", "stacktrack"])
+        assert active() == {"electrum", "faucet"}
+        manager.set_active_services([])
+        assert active() == {"electrum"}
+
+        register.reset_mock()
+        dynamic.return_value = [Collision]
+        with pytest.raises(
+            ExtensionException, match="Duplicate extension ID: electrum"
+        ):
+            ExtensionManager(Instance(), "alpha")
+        register.assert_not_called()
+
+
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
     ctx = mock_flaskapp.app_context()
     ctx.push()

@@ -22,6 +22,7 @@ from flask.blueprints import Blueprint
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
 
+from ...services.inventory import classify_extension
 from ...services.service import Extension, ServiceOptionality
 from ...services import callbacks, ExtensionException
 from ...util.reflection import (
@@ -53,9 +54,16 @@ class ExtensionManager:
         # Ensuring security (especially for the CWD) is NOT done here but
         # in the corresponding (Production)Config
         logger.debug(f"EXTENSION_LIST = {app.config.get('EXTENSION_LIST')}")
-        class_list = get_classlist_of_type_clazz_from_modulelist(
-            Extension, app.config.get("EXTENSION_LIST", []), skip_missing=True
-        )
+        class_list = []
+        configured = {}
+        for module in app.config.get("EXTENSION_LIST", []):
+            for clazz in get_classlist_of_type_clazz_from_modulelist(
+                Extension, [module], skip_missing=True
+            ):
+                class_list.append(clazz)
+                # Reflection accepts prefix matches. Only bind exact origins.
+                if clazz.__module__ == module:
+                    configured[clazz] = module
 
         if app.config.get("SERVICES_LOAD_FROM_CWD", False):
             logger.info("----> starting service discovery dynamic")
@@ -66,8 +74,23 @@ class ExtensionManager:
         else:
             logger.info("----> skipping service discovery dynamic")
         logger.info("----> starting service loading")
-        class_list = set(class_list)  # remove duplicates (shouldn't happen but  ...)
-        for clazz in class_list:
+        # Validate before constructing anything or registering blueprints.
+        discovered = {}
+        self._extension_modules = {}
+        for clazz in dict.fromkeys(class_list):
+            if clazz.id in discovered:
+                raise ExtensionException(f"Duplicate extension ID: {clazz.id}")
+            discovered[clazz.id] = clazz
+            module = configured.get(clazz)
+
+            if classify_extension(module, clazz.id) == "unknown":
+                logger.warning(
+                    "Unclassified extension %s (%s); inactive pending review",
+                    clazz.id,
+                    clazz.__module__,
+                )
+
+        for clazz in discovered.values():
             compare_map = {"alpha": 1, "beta": 2, "prod": 3}
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
                 logger.info(
@@ -76,8 +99,9 @@ class ExtensionManager:
                 # First configure the service
                 self.configure_service_for_module(clazz)
                 # Now activate it
+                self._extension_modules[clazz.id] = configured.get(clazz)
                 self._services[clazz.id] = clazz(
-                    active=clazz.id in self.specter.config.get("services", []),
+                    active=self.extension_enabled(clazz.id),
                     specter=self.specter,
                 )
                 self.specter.ext[clazz.id] = self._services[clazz.id]
@@ -85,7 +109,7 @@ class ExtensionManager:
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
                 # Device registration needs the users loaded by Specter.initialize().
                 # It is deferred rather than relying on a global service flag.
-                logger.info(f"Extension {clazz.__name__} activated ({clazz.devstatus})")
+                logger.info(f"Extension {clazz.__name__} loaded ({clazz.devstatus})")
             else:
                 logger.info(
                     f"Extension {clazz.__name__} not activated due to devstatus ( {self.devstatus_threshold} > {clazz.devstatus} )"
@@ -372,14 +396,15 @@ class ExtensionManager:
         )
         return encrypted_data != {}
 
+    def extension_enabled(self, extension_id):
+        module = self._extension_modules.get(extension_id)
+        return self.specter.extension_enabled(module, extension_id)
+
     def set_active_services(self, service_names_active):
         logger.debug(f"Setting these services active: {service_names_active}")
         self.specter.update_services(service_names_active)
-        for _, ext in self.services.items():
-            logger.debug(
-                f"Setting service '{ext.id}' active to {ext.id in service_names_active}"
-            )
-            ext.active = ext.id in service_names_active
+        for extension_id, ext in self.services.items():
+            ext.active = self.extension_enabled(extension_id)
 
     def get_service(self, plugin_id: str) -> Extension:
         """get an extension-instance by ID. Raises an ExtensionException if it doesn't find it."""
