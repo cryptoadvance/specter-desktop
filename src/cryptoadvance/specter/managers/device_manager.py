@@ -3,6 +3,7 @@ import json
 import logging
 import pathlib
 from flask_babel import lazy_gettext as _
+from flask_login import current_user
 
 from cryptoadvance.specter.devices.bitcoin_core import BitcoinCore, BitcoinCoreWatchOnly
 
@@ -100,7 +101,16 @@ class DeviceManager:
 
     @property
     def supported_devices(self):
-        return all_device_classes
+        # Registration is process-wide; selection belongs to the current user.
+        selected = []
+        if current_user and current_user.is_authenticated:
+            selected = current_user.services or []
+        return [
+            cls
+            for cls in all_device_classes
+            if not getattr(cls, "required_extension_id", None)
+            or cls.required_extension_id in selected
+        ]
 
     def supported_devices_for_chain(self, specter):
         """Devices which you can create via the UI. BitcoinCoreWatchonly is not among them
@@ -109,19 +119,19 @@ class DeviceManager:
         if not specter.chain:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.device_type not in ["bitcoincore", "elementscore"]
             ]
         elif specter.is_liquid:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.liquid_support
             ]
         else:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.bitcoin_core_support
             ]
         if BitcoinCoreWatchOnly in device_classes:
