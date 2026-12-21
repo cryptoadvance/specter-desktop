@@ -28,12 +28,21 @@ def probe():
         ExtensionManager,
     )
 
-    expected = {"exfund", "faucet", "stacktrack", "timelockrecovery"}
+    core = {"notifications", "spectrum", "devhelp"}
     modules = [
         name
         for name in ProductionConfig.EXTENSION_LIST
-        if name.split(".")[-2] in expected
+        if name.split(".")[-2] not in core
     ]
+    expected = {name.split(".")[-2] for name in modules}
+    assert {
+        "electrum",
+        "liquidissuer",
+        "exfund",
+        "faucet",
+        "stacktrack",
+        "timelockrecovery",
+    } <= expected
     assert not set(modules).intersection(sys.modules)
     app = Flask(__name__)
     app.config.from_object(ProductionConfig)
