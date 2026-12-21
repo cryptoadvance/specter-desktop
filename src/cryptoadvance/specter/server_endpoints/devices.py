@@ -5,7 +5,7 @@ import random
 import re
 from cryptoadvance.specter.device import Device
 
-from flask import Blueprint, Flask
+from flask import Blueprint, Flask, abort
 from flask import current_app as app
 from flask import jsonify, redirect, render_template, request, url_for
 from flask_babel import lazy_gettext as _
@@ -39,6 +39,16 @@ devices_endpoint = Blueprint("devices_endpoint", __name__)
 
 ################## New device #######################
 # New device type
+def _require_available_type(device_type):
+    cls = get_device_class(device_type)
+    if (
+        cls.device_type != device_type
+        or cls not in app.specter.device_manager.supported_devices
+    ):
+        abort(403)
+    return cls
+
+
 @devices_endpoint.route("/new_device_type/", methods=["GET", "POST"])
 @login_required
 def new_device_type():
@@ -52,7 +62,7 @@ def new_device_type():
 @devices_endpoint.route("/new_device_keys/<device_type>/", methods=["GET", "POST"])
 @login_required
 def new_device_keys(device_type):
-    device_class = get_device_class(device_type)
+    device_class = _require_available_type(device_type)
     template = device_class.template
     err = None
     mnemonic = ""
@@ -227,6 +237,7 @@ def new_device_keys(device_type):
 @devices_endpoint.route("/new_device_mnemonic/<device_type>/", methods=["GET", "POST"])
 @login_required
 def new_device_mnemonic(device_type):
+    _require_available_type(device_type)
     err = None
     strength = 128
     legacy = False
@@ -324,6 +335,8 @@ def device_blinding_key(device_alias):
 @devices_endpoint.route("/new_device_manual/", methods=["GET", "POST"])
 @login_required
 def new_device_manual():
+    if request.method == "POST":
+        _require_available_type(request.form["device_type"])
     err = None
     device_type = ""
     device_name = ""
@@ -523,6 +536,7 @@ def device(device_alias):
                 )
         elif action == "settype":
             device_type = request.form["device_type"]
+            _require_available_type(device_type)
             if app.specter.node_manager.active_node.is_device_supported(
                 Device.get_device_class_by_device_type_string(device_type)
             ):

@@ -51,72 +51,115 @@ def test_global_service_flag_alone_must_not_create_addon_storage(tmp_path):
     assert not (tmp_path / "extensions" / "catalog-only").exists()
 
 
-def test_disabled_addon_does_not_register_device_classes(mock_specter, mock_flaskapp):
-    # Electrum declares a device module. A global flag without a consenting
-    # user must not import/register that module during catalog discovery.
-    mock_flaskapp.config["EXTENSION_LIST"] = [
-        "cryptoadvance.specterext.electrum.service"
-    ]
-    mock_specter.config = {"services": ["electrum"]}
-    mock_specter.user_manager.users = [SimpleNamespace(services=[])]
-    with mock_flaskapp.app_context(), patch.object(
-        ExtensionManager, "register_blueprint_for_ext"
-    ), patch.object(ExtensionManager, "register_devices_from_ext") as register:
-        manager = ExtensionManager(mock_specter, "prod")
-        manager.register_selected_devices()
-        register.assert_not_called()
-        mock_specter.user_manager.users = [SimpleNamespace(services=["electrum"])]
-        manager.register_selected_devices()
-        register.assert_called_once()
-
-
-def test_selected_devices_load_only_after_consent_without_duplicates(tmp_path):
-    """The selected add-on device becomes available after user loading."""
+def test_global_device_policy(tmp_path, monkeypatch):
+    from flask_login import LoginManager, login_user
+    from werkzeug.exceptions import Forbidden
     from cryptoadvance.specter.devices import __all__ as all_devices
+    from cryptoadvance.specter.devices.generic import GenericDevice
+    from cryptoadvance.specter.server_endpoints.devices import (
+        new_device_keys,
+        new_device_mnemonic,
+        new_device_manual,
+    )
+    from cryptoadvance.specter.specter import Specter
+    from cryptoadvance.specter.specter_error import SpecterError
+    from cryptoadvance.specter.user import User
+    from cryptoadvance.specterext.electrum.devices.electrum import Electrum
 
-    user = SimpleNamespace(services=[])
+    class OptionalDevice(GenericDevice):
+        device_type = "optional-test"
+
+    class Instance:
+        extension_enabled = Specter.extension_enabled
+        data_folder = str(tmp_path)
+        config = {
+            "services": [],
+            "uid": "test",
+            "testing": {"allow_threading_for_testing": False},
+        }
+        chain, is_liquid, node, rpc = "main", False, MagicMock(), None
+
+        def update_services(self, names):
+            self.config["services"] = names
+
+    instance = Instance()
     manager = ExtensionManager.__new__(ExtensionManager)
-    manager._services = {
-        "electrum": ElectrumService(
-            active=False, specter=SimpleNamespace(data_folder=str(tmp_path))
-        )
+    instance.service_manager = manager
+    manager.specter = instance
+    manager._extension_modules = {
+        "electrum": ElectrumService.__module__,
+        "faucet": "cryptoadvance.specterext.faucet.service",
     }
-    manager.specter = SimpleNamespace(user_manager=SimpleNamespace(users=[user]))
+    manager._services = {
+        "electrum": ElectrumService(active=True, specter=instance),
+        "faucet": SimpleNamespace(id="faucet", active=False),
+    }
+    extract = manager.extract_thing_classes_from_extension
+
+    def devices(kind, base, ext):
+        if ext.id == "faucet":
+            assert manager.extension_enabled(ext.id)
+            return [OptionalDevice]
+        return extract(kind, base, ext)
+
+    monkeypatch.setattr(
+        ExtensionManager, "extract_thing_classes_from_extension", staticmethod(devices)
+    )
+    alice = User("alice", "alice", None, {}, instance, services=["faucet"])
+    bob = User("bob", "bob", None, {}, instance, services=[])
+    app = Flask(__name__)
+    app.specter = instance
+    app.secret_key = "test"
+    LoginManager(app)
     before = all_devices[:]
     try:
         manager.register_selected_devices()
-        assert all_devices == before
-        user.services = ["electrum"]
-        manager.register_selected_devices()
-        from cryptoadvance.specterext.electrum.devices.electrum import Electrum
-
-        assert all_devices.count(Electrum) == 1
+        assert OptionalDevice not in all_devices
         manager.register_selected_devices()
         assert all_devices.count(Electrum) == 1
 
-        from flask_login import LoginManager, UserMixin, login_user
-        from cryptoadvance.specter.managers.device_manager import DeviceManager
+        def check(visible):
+            for account in (alice, bob):
+                with app.test_request_context(
+                    "/",
+                    method="POST",
+                    data={
+                        "device_type": OptionalDevice.device_type,
+                        "action": "newcolddevice",
+                    },
+                ):
+                    assert login_user(account)
+                    dm = instance.device_manager = account.device_manager
+                    choices = dm.supported_devices_for_chain(instance)
+                    assert Electrum in choices
+                    assert (OptionalDevice in choices) == visible
+                    if not visible:
+                        for view in (new_device_keys, new_device_mnemonic):
+                            with pytest.raises(Forbidden):
+                                view(OptionalDevice.device_type)
+                        with pytest.raises(Forbidden):
+                            new_device_manual()
+                        with pytest.raises(SpecterError):
+                            dm.add_device("blocked", OptionalDevice.device_type, [])
 
-        app = Flask(__name__)
-        app.secret_key = "test"
-        LoginManager(app)
-        dm = DeviceManager(str(tmp_path / "devices"))
-        specter = SimpleNamespace(chain="main", is_liquid=False, node=MagicMock())
-
-        def check_selection(uid, services, visible):
-            with app.test_request_context("/"):
-                account = UserMixin()
-                account.id = uid
-                account.services = services
-                assert login_user(account)
-                assert (Electrum in dm.supported_devices) == visible
-                assert (Electrum in dm.supported_devices_for_chain(specter)) == visible
-
-        check_selection("alice", user.services, True)
-        check_selection("bob", [], False)
-        user.services.clear()
-        check_selection("alice", user.services, False)
-        check_selection("bob", [], False)
+        check(False)
+        manager.set_active_services(["faucet"])
+        check(True)
+        saved = alice.device_manager.add_device(
+            "private", OptionalDevice.device_type, []
+        )
+        original = Path(saved.fullpath).read_bytes()
+        manager.set_active_services([])
+        check(False)
+        manager.set_active_services(["faucet"])
+        check(True)
+        assert all_devices.count(OptionalDevice) == 1
+        assert Path(saved.fullpath).read_bytes() == original
+        assert alice.device_manager.devices_names == ["private"]
+        assert bob.device_manager.devices_names == []
+        assert alice.wallet_manager.data_folder != bob.wallet_manager.data_folder
+        assert alice.wallet_manager.device_manager is alice.device_manager
+        assert bob.wallet_manager.device_manager is bob.device_manager
     finally:
         all_devices[:] = before
 
