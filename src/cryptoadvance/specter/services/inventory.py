@@ -32,3 +32,19 @@ def classify_extension(module, extension_id):
     if module in NON_INTERNAL and NON_INTERNAL[module] == extension_id:
         return "non-internal"
     return "unknown"
+
+
+def admin_selection(instance_config):
+    """Read only the instance config, never a user's serialized preferences."""
+    selected = instance_config.get("services")
+    if not isinstance(selected, list) or not all(isinstance(s, str) for s in selected):
+        return frozenset()
+    return frozenset(NON_INTERNAL.values()).intersection(selected)
+
+
+def effective_enabled(module, extension_id, instance_config):
+    """For a deployment-eligible identity from trusted discovery metadata."""
+    kind = classify_extension(module, extension_id)
+    return kind == "internal" or (
+        kind == "non-internal" and extension_id in admin_selection(instance_config)
+    )
