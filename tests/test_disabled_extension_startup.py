@@ -24,6 +24,7 @@ def probe():
     from apscheduler.schedulers.base import BaseScheduler
     from flask import Flask
     from cryptoadvance.specter.config import ProductionConfig
+    from cryptoadvance.specter.specter import Specter
     from cryptoadvance.specter.managers.service_manager.service_manager import (
         ExtensionManager,
     )
@@ -59,6 +60,8 @@ def probe():
         raise AssertionError(event)
 
     class NoWallet(SimpleNamespace):
+        extension_enabled = Specter.extension_enabled
+
         @property
         def wallet_manager(self):
             reject("wallet_manager")
@@ -98,7 +101,7 @@ def probe():
         sys.addaudithook(audit)
         manager = ExtensionManager(app.specter, "alpha")
         assert set(manager.services) == expected
-        assert all(not ext.active for ext in manager.services.values())
+        assert {k for k, ext in manager.services.items() if ext.active} == {"electrum"}
         assert not events, events
 
 
