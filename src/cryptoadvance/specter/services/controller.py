@@ -9,6 +9,7 @@ from flask_login import current_user, login_required
 
 from ..server_endpoints import flash
 from ..services import ExtensionException
+from ..services.inventory import INTERNAL
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def select_service(service_id):
     """
     if app.config["LOGIN_DISABLED"]:
         return "Password-protected authentication is required", 403
-    if service_id in {"notifications", "spectrum", "devhelp"}:
+    if service_id in INTERNAL.values():
         return "Core service cannot be selected here", 400
     try:
         app.specter.service_manager.get_service(service_id)
