@@ -252,7 +252,7 @@ def test_core_service_routes_do_not_require_addon_opt_in(app_no_node):
     # Exercise the route gate with representative core-service blueprint IDs.
     from flask import request
 
-    for service_id in ("notifications", "spectrum", "devhelp"):
+    for service_id in ("notifications", "spectrum", "devhelp", "electrum"):
         bp = Blueprint(f"{service_id}_gate_test", __name__)
         bp.add_url_rule("/view", "view", lambda: "core")
         app.register_blueprint(bp, url_prefix=f"/gate-test/{service_id}")
@@ -354,13 +354,14 @@ def test_chooser_post_requires_login_csrf_and_installed_id(app_no_node):
         client.post(path, data={"csrf_token": token, "action": "wrong"}).status_code
         == 400
     )
-    assert (
-        client.post(
-            "/services/choose/notifications/selection",
-            data={"csrf_token": token, "action": "disable"},
-        ).status_code
-        == 400
-    )
+    for internal_id in ("notifications", "electrum"):
+        assert (
+            client.post(
+                f"/services/choose/{internal_id}/selection",
+                data={"csrf_token": token, "action": "disable"},
+            ).status_code
+            == 400
+        )
     assert (
         client.post(
             "/services/choose/absent/selection",

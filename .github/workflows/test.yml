@@ -251,7 +251,8 @@ jobs:
           python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug  2> specter.log &
           sleep 15
           cat specter.log | grep "Found CicdtestService" # Discovery failed
-          cat specter.log | grep "Extension CicdtestService activated (alpha)"
+          # Discovery/route registration are allowed; unselected add-ons stay inactive.
+          grep -q "Extension CicdtestService loaded (alpha)" specter.log
           sudo apt-get update && sudo apt-get -y install curl
           # An unselected extension is discoverable but its view must not leak
           # to anonymous callers, including with LOGIN_DISABLED in development.

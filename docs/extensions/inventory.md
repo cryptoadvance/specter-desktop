@@ -1,7 +1,8 @@
 # Extension inventory for the proposed instance policy (#2793)
 
-This is the reviewed list for the default catalog, not a claim that the draft
-already enforces it. The exact module/ID pairs live in `services/inventory.py`.
+The internal IDs and exact modules are reviewed in `services/inventory.py`.
+Every other extension discovered from a configured module is non-internal and
+requires instance-wide admin opt-in; no second hardcoded allowlist is needed.
 
 * Internal: `devhelp` (development tools), `electrum` (device integration),
   `notifications` (including the broadcaster), `spectrum` (node integration).
@@ -17,9 +18,10 @@ already enforces it. The exact module/ID pairs live in `services/inventory.py`.
   opts in for the instance, even when bundled under the same namespace.
 
 These are explicit policy decisions, not rules inferred from package location.
-Review additions before enabling them. Unknown or mismatched identities must
-stay off and be flagged for classification. Reject duplicate IDs at discovery;
-a string match cannot authenticate installed code. Never use user selections
+Internal module/ID mismatches and attempts to reuse a reserved internal ID
+stay off. External modules must originate from the trusted configured discovery
+list (not an extension's self-reported name), and duplicate IDs are rejected.
+A string match does not authenticate installed code. Never use user selections
 as evidence of admin consent or as wallet authorization.
 
 ## Instance selection and upgrades
@@ -30,10 +32,12 @@ the general settings handler collected `service_<id>` fields for admins;
 There is no populated default. The current general form has no such controls,
 so saving unrelated settings could erase the selection. That save path no
 longer writes it. Treat the instance config (including operator overrides)
-as trusted; legacy IDs do not record historical module names. Preserve known
-optional IDs, but require a matching reviewed module at use time. Never reuse
-an ID for a different provider without revisiting this upgrade rule.
+as trusted; legacy IDs do not record historical module names. Persist only
+currently discovered non-internal IDs. A previously selected unknown ID stays
+inactive until its configured provider is again installed; never reuse an ID
+for a different provider without revisiting this upgrade rule.
 
-Missing or malformed lists grant nothing. Internal and unknown IDs in legacy
-lists have no effect. `User.services` is separate and is not migrated. This
-policy layer alone does not replace the draft's remaining per-user gates.
+Missing or malformed lists grant nothing. Internal IDs in legacy lists have
+no opt-in effect; unknown IDs have no effect without a matching discovered
+provider. `User.services` is separate and is not migrated. This policy layer
+alone does not replace the draft's remaining per-user gates.

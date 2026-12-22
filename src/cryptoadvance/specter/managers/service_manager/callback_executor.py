@@ -11,6 +11,7 @@ from flask.blueprints import Blueprint
 from flask_login import current_user
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
+from cryptoadvance.specter.services.inventory import INTERNAL
 
 from ...services.service import Service
 from ...services.callbacks import *
@@ -34,11 +35,7 @@ class CallbackExecutor:
         Merely having a Flask request context is not enough: a process-wide
         callback can also be invoked during an HTTP request.
         """
-        if not self.enforce_opt_in or ext.id in {
-            "notifications",
-            "spectrum",
-            "devhelp",
-        }:
+        if not self.enforce_opt_in or ext.id in INTERNAL.values():
             return True
         user_callbacks = {
             "add_settingstabs",
