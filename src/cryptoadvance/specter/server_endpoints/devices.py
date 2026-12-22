@@ -37,13 +37,6 @@ rand = random.randint(0, int(1e32))  # to force style refresh
 devices_endpoint = Blueprint("devices_endpoint", __name__)
 
 
-def copy_device_for_display(device):
-    """Copy the sortable keys, not the live RPC-backed device manager."""
-    displayed = copy.copy(device)
-    displayed.keys = copy.deepcopy(device.keys)
-    return displayed
-
-
 ################## New device #######################
 # New device type
 def _require_available_type(device_type):
@@ -554,7 +547,7 @@ def device(device_alias):
                     f"The device type {Device.get_device_class_by_device_type_string(device_type).name} is not supported by your connection.",
                     "error",
                 )
-    device = copy_device_for_display(device)
+    device = copy.deepcopy(device)
 
     def sort_accounts(k):
         # Ordering: 1) chain 2) account 3) purpose

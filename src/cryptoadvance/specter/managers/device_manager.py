@@ -35,6 +35,11 @@ class DeviceManager:
         self.service_manager = service_manager
         self.update(data_folder=data_folder)
 
+    def __deepcopy__(self, memo):
+        # Device clones must keep the live manager, not copy its RPC/Specter graph.
+        memo[id(self)] = self
+        return self
+
     def update(self, data_folder=None):
         if data_folder is not None:
             self.data_folder = data_folder
