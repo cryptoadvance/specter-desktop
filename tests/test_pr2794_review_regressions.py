@@ -35,19 +35,21 @@ def test_electrum_callbacks_use_same_internal_inventory_as_routes():
     assert not executor.callback_allowed(SimpleNamespace(id="faucet"), callback)
 
 
-def test_device_display_copy_does_not_copy_manager_or_mutate_saved_keys():
-    from cryptoadvance.specter.server_endpoints.devices import copy_device_for_display
+def test_device_deepcopy_preserves_live_manager_and_copies_mutable_keys(tmp_path):
+    from cryptoadvance.specter.devices.generic import GenericDevice
+    from cryptoadvance.specter.managers.device_manager import DeviceManager
 
-    class Manager:
+    class RpcBackedServiceManager:
         def __deepcopy__(self, memo):
-            raise AssertionError("display must not deepcopy RPC-backed device manager")
+            raise AssertionError("deepcopy must not traverse live service manager")
 
-    saved = SimpleNamespace(
-        manager=Manager(), keys=[SimpleNamespace(derivation="m/84h/0h/0h")]
+    manager = DeviceManager(str(tmp_path), service_manager=RpcBackedServiceManager())
+    saved = GenericDevice(
+        "sample", "sample", [SimpleNamespace(derivation="m/84h/0h/0h")], "", "", manager
     )
-    displayed = copy_device_for_display(saved)
+    displayed = copy.deepcopy(saved)
     assert displayed is not saved
-    assert displayed.manager is saved.manager
+    assert displayed.manager is manager
     assert displayed.keys is not saved.keys
     assert displayed.keys[0] is not saved.keys[0]
     displayed.keys[0].derivation = "m/49h/0h/0h"
