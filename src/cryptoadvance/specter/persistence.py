@@ -165,14 +165,23 @@ def read_json_file(path):
             )
             # if no backup exists - raise
             if not os.path.isfile(bkp):
+                logger.error(
+                    f"{path} is missing or damaged and has no backup. Restore it from "
+                    "your own copy. Deleting it resets everything stored in it."
+                )
                 raise e
             # try loading from backup
-            with open(bkp, "r") as f:
-                content = json.load(f)
+            try:
+                with open(bkp, "r") as f:
+                    content = json.load(f)
+            except Exception:
+                logger.error(
+                    f"Neither {path} nor {bkp} could be read. Restore the file from "
+                    "your own copy. Deleting both resets everything stored in them."
+                )
+                raise
             # recover from backup
-            if os.path.isfile(path):
-                os.remove(path)
-            os.rename(bkp, path)
+            os.replace(bkp, path)
             logger.error(f"failed to open {path}, recovered from backup.")
         return content
 
@@ -183,78 +192,81 @@ def _delete_folder(path):
         shutil.rmtree(path, ignore_errors=True)  # might not exist
 
 
+def _is_valid_json_file(path):
+    try:
+        with open(path, "r") as f:
+            json.load(f)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _backup_json_file(path, bkp):
+    """Make the current version of path the backup, without ever removing either"""
+    folder = os.path.dirname(os.path.abspath(path))
+    with tempfile.TemporaryDirectory(prefix=".specter-backup-", dir=folder) as tmp:
+        tmp_bkp = os.path.join(tmp, "backup")
+        try:
+            os.link(path, tmp_bkp)
+        except OSError:
+            # Not every filesystem has hard links, or allows them on files owned
+            # by another user
+            shutil.copyfile(path, tmp_bkp)
+            _restrict_owned_path(tmp_bkp, 0o600)
+        os.replace(tmp_bkp, bkp)
+
+
 def _write_json_file(content, path, lock=None):
     """Internal method which won't trigger the callback"""
     if lock is None:
         lock = fslock
     with lock:
+        folder = os.path.dirname(os.path.abspath(path))
         # This writer is also used outside Specter's data tree. Make *new*
         # parent directories private, but do not chmod an existing shared one.
-        os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
         if os.path.islink(path):
             raise ValueError(
                 f"Refusing to write JSON at {path}: symbolic links are not supported; "
                 "use a regular file in a private data directory"
             )
-        # backup file
         bkp = path + ".bkp"
-        # check if file exists
-        if os.path.isfile(path):
-            _restrict_owned_path(path, 0o600)
-            # check if backup exists
-            if os.path.isfile(bkp):
-                # remove backup file
-                os.remove(bkp)
-            # move file to backup
-            os.rename(path, bkp)
+        tmp_path = None
         try:
-            # Set permissions on the descriptor before writing any secrets, even
-            # when the process umask is permissive.
-            fd = os.open(
-                path,
-                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
+            if os.path.isfile(path):
+                _restrict_owned_path(path, 0o600)
+                # Don't replace a good backup with a damaged file
+                if _is_valid_json_file(path) or not _is_valid_json_file(bkp):
+                    _backup_json_file(path, bkp)
+            # Write to a temporary file (which mkstemp makes private) and only move
+            # it in place once it's complete, so that an interrupted write can't
+            # leave a truncated file at path.
+            fd, tmp_path = tempfile.mkstemp(prefix=".specter-write-", dir=folder)
             with os.fdopen(fd, "w") as f:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(f.fileno(), 0o600)
-                else:
-                    os.chmod(path, 0o600)
                 json.dump(content, f, indent=4)
+                f.flush()
+                os.fsync(f.fileno())
 
             # check if write was successful
-            with open(path, "r") as f:
-                c = json.load(f)
+            with open(tmp_path, "r") as f:
+                json.load(f)
+            os.replace(tmp_path, path)
 
-        # if not - move back backup
         except Exception as e:
             logger.exception(e)
-            # remove damaged file
-            if os.path.isfile(path):
-                os.remove(path)
-            # Replace from a private temporary copy, keeping the backup for
-            # subsequent failures without exposing secrets under a loose umask.
-            if os.path.isfile(bkp) and not os.path.islink(bkp):
-                fd, restore_path = tempfile.mkstemp(
-                    prefix=".specter-restore-",
-                    dir=os.path.dirname(os.path.abspath(path)),
-                )
-                try:
-                    with os.fdopen(fd, "wb") as restored, open(bkp, "rb") as backup:
-                        if hasattr(os, "fchmod"):
-                            os.fchmod(restored.fileno(), 0o600)
-                        shutil.copyfileobj(backup, restored)
-                    os.replace(restore_path, path)
-                finally:
-                    if os.path.exists(restore_path):
-                        os.remove(restore_path)
-            else:
-                raise SpecterError(
-                    f"Error:{path} could not be saved; no backup exists"
-                ) from e
+            # The write didn't touch path, but it may have been damaged before
+            if not _is_valid_json_file(path):
+                if os.path.islink(bkp) or not _is_valid_json_file(bkp):
+                    raise SpecterError(
+                        f"Error:{path} could not be saved; no usable backup exists"
+                    ) from e
+                os.replace(bkp, path)
             raise SpecterError(
                 f"Error:{path} could not be saved. The old version has been restored. Check the logs for details. This is probably a bug."
             )
+        finally:
+            if tmp_path is not None and os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
 
 def write_json_file_without_callback(content, path, lock=None):

@@ -205,10 +205,12 @@ def test_existing_nonowned_json_can_be_backed_up_and_replaced(
         with pytest.raises(SpecterError, match="old version has been restored"):
             _write_json_file({"new": object()}, str(path))
         assert json.loads(path.read_text()) == {"old": "secret"}
+        # The other user's file is still in place, not a copy of it
+        assert path.stat().st_ino == old_inode
     else:
         _write_json_file({"new": "secret"}, str(path))
         assert json.loads(path.read_text()) == {"new": "secret"}
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert backup.stat().st_ino == old_inode
     assert json.loads(backup.read_text()) == {"old": "secret"}
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "not owned by this user" in caplog.text
