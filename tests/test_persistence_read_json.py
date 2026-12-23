@@ -71,6 +71,10 @@ class ReadJsonFileTest(unittest.TestCase):
         self.assertEqual(raised.exception.doc, "invalid json")
         self.assertEqual(self.path.read_text(), "invalid json")
         self.assert_original_error_logged("JSONDecodeError")
+        self.assertIn(
+            f"{self.path} is missing or damaged and has no backup",
+            self.output.getvalue(),
+        )
         self.assertNotIn("recovered from backup", self.output.getvalue())
 
     def test_percent_in_path_is_logged_literally(self):
@@ -86,6 +90,10 @@ class ReadJsonFileTest(unittest.TestCase):
         self.assertEqual(self.path.read_text(), "invalid primary")
         self.assertEqual(self.backup.read_text(), "invalid backup")
         self.assert_original_error_logged("JSONDecodeError")
+        self.assertIn(
+            f"Neither {self.path} nor {self.backup} could be read",
+            self.output.getvalue(),
+        )
         self.assertNotIn("recovered from backup", self.output.getvalue())
 
     def test_missing_primary_recovers_backup(self):
@@ -102,6 +110,10 @@ class ReadJsonFileTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertFalse(self.backup.exists())
         self.assert_original_error_logged("FileNotFoundError")
+        self.assertIn(
+            f"{self.path} is missing or damaged and has no backup",
+            self.output.getvalue(),
+        )
         self.assertNotIn("recovered from backup", self.output.getvalue())
 
 
