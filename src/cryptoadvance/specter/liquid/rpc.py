@@ -491,7 +491,7 @@ class LiquidRPC(BitcoinRPC):
                         except Exception as e:
                             logger.warn(f"Failed at unblinding output {i}: {e}")
                     else:
-                        logger.warn(f"Failed at unblinding: {e}")
+                        logger.warn(f"Failed at unblinding output {i}: nonce doesn't match")
             if fee != 0:
                 obj["fee"] = round(-fee * 1e-8, 8)
         except Exception as e:

@@ -123,7 +123,7 @@ class LTxItem(WalletAwareTxItem):
                     except Exception as e:
                         logger.exception(f"Failed at unblinding output {i}: {e}", e)
                 else:
-                    logger.warn(f"Failed at unblinding: {e}")
+                    logger.warn(f"Failed at unblinding output {i}: nonce doesn't match")
 
         for i, out in enumerate(b.vout):
             out.asset = assets[i]
