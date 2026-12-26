@@ -91,6 +91,10 @@ class ExtensionManager:
                 )
 
         for clazz in discovered.values():
+            # Unknown origins/identities are invalid, not a catalog policy tier.
+            # In particular, never construct them or import their controllers.
+            if classify_extension(configured.get(clazz), clazz.id) == "unknown":
+                continue
             compare_map = {"alpha": 1, "beta": 2, "prod": 3}
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
                 logger.info(
@@ -232,12 +236,11 @@ class ExtensionManager:
                     """
                     )
 
-    @classmethod
-    def register_devices_from_ext(cls, ext):
-        """extract the devices from the extension and appends all found one to
-        cryptoadvance.specter.devices
-        """
-        classes = cls.extract_thing_classes_from_extension("devices", Device, ext)
+    def register_devices_from_ext(self, ext):
+        """Register only devices belonging to a currently enabled discovery entry."""
+        if self._services.get(ext.id) is not ext or not self.extension_enabled(ext.id):
+            return
+        classes = self.extract_thing_classes_from_extension("devices", Device, ext)
         if not classes:
             return
         from cryptoadvance.specter.devices import __all__ as all_devices

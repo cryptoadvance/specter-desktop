@@ -36,26 +36,7 @@ def index():
 @notifications_endpoint.route("/settings", methods=["GET"])
 @login_required
 def settings_get():
-    user = app.specter.user_manager.get_user()
-    return render_template(
-        "notifications/settings.jinja",
-        cookies=request.cookies,
-        show_menu=NotificationsService.id in user.services,
-    )
-
-
-@notifications_endpoint.route("/settings", methods=["POST"])
-@login_required
-def settings_post():
-    show_menu = request.form["show_menu"]
-    user = app.specter.user_manager.get_user()
-    if show_menu == "yes":
-        user.add_service(NotificationsService.id)
-    else:
-        user.remove_service(NotificationsService.id)
-    return redirect(
-        url_for(f"{ NotificationsService.get_blueprint_name()}.settings_get")
-    )
+    return render_template("notifications/settings.jinja", cookies=request.cookies)
 
 
 @notifications_endpoint.route("/websocket", websocket=True)
