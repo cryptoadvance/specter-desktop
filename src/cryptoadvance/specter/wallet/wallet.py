@@ -1613,11 +1613,8 @@ class Wallet(AbstractWallet):
         account_map_dict = {
             "label": self.name,
             "blockheight": self.blockheight,
-            # embit 0.6.1 serializes branch sets as /{0,1}/*, while BIP 389
-            # export consumers expect /<0;1>/*; checksum the exported syntax.
-            "descriptor": add_checksum(
-                self.descriptor.to_string().replace("/{0,1}/*", "/<0;1>/*")
-            ),
+            # Export both branches; embit serializes them as BIP 389 /<0;1>/*.
+            "descriptor": add_checksum(self.descriptor.to_string()),
             "devices": [{"type": d.device_type, "label": d.name} for d in self.devices],
         }
         return json.dumps(account_map_dict)

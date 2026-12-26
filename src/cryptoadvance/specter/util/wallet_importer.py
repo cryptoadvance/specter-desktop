@@ -525,8 +525,8 @@ class WalletImporter:
             # the original checksum authenticates the *multipath* descriptor.
             if recv_descriptor and "<0;1>" in recv_descriptor:
                 body = recv_descriptor.split("#", 1)[0]
-                # Pinned embit 0.6.1 cannot parse BIP 389 angle-bracket sets;
-                # check the source checksum before converting to its /0/* form.
+                # embit's parser ignores the checksum, so verify it here before
+                # converting to the /0/* form that check_descriptor requires.
                 if "#" in recv_descriptor and recv_descriptor.split("#", 1)[
                     1
                 ] != checksum(body):

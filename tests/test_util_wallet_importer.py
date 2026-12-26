@@ -102,7 +102,10 @@ def test_multipath_multisig_import_rechecks_checksum_and_converts_all_keys():
 
     with pytest.raises(ValueError):
         WalletImporter.parse_wallet_data_import(
-            {**old, "descriptor": multipath[:-1] + ("q" if multipath[-1] != "q" else "p")}
+            {
+                **old,
+                "descriptor": multipath[:-1] + ("q" if multipath[-1] != "q" else "p"),
+            }
         )
 
 
