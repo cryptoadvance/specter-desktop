@@ -222,7 +222,7 @@ def test_extension_route_gate_real_authenticated_requests(app_no_node):
     assert client.get("/optin-real/view").status_code == 403
 
 
-def test_template_injection_requires_current_user_opt_in(app_no_node):
+def test_template_injection_follows_instance_policy_for_both_users(app_no_node):
     from flask import render_template
 
     app = app_no_node
@@ -254,11 +254,19 @@ def test_template_injection_requires_current_user_opt_in(app_no_node):
                     assert hook.return_value not in html
             logout_user()
 
-    with patch.dict(app.specter.service_manager.services, {addon.id: addon}):
+    service_manager = app.specter.service_manager
+    service_manager._extension_modules[addon.id] = "acme.specterext.inject.service"
+    with patch.dict(service_manager.services, {addon.id: addon}):
         alice.add_service(addon.id)
-        check_render(alice, True)
+        app.specter.config["services"] = []
+        check_render(alice, False)
         check_render(bob, False)
+        app.specter.config["services"] = [addon.id]
+        check_render(alice, True)
+        check_render(bob, True)
         alice.remove_service(addon.id)
+        check_render(alice, True)
+        app.specter.config["services"] = []
         check_render(alice, False)
 
 
