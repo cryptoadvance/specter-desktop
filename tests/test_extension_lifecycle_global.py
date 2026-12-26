@@ -31,9 +31,7 @@ def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
         devstatus = "prod"
 
     app = Flask(__name__)
-    app.config.update(
-        EXTENSION_LIST=[Enabled.__module__], SERVICES_LOAD_FROM_CWD=True
-    )
+    app.config.update(EXTENSION_LIST=[Enabled.__module__], SERVICES_LOAD_FROM_CWD=True)
     specter = SimpleNamespace(
         data_folder=str(tmp_path),
         ext={},
@@ -48,7 +46,9 @@ def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
     monkeypatch.setattr(
         MODULE + ".get_subclasses_for_clazz_in_cwd", lambda *args: [Unknown]
     )
-    monkeypatch.setattr(ExtensionManager, "configure_service_for_module", lambda *args: None)
+    monkeypatch.setattr(
+        ExtensionManager, "configure_service_for_module", lambda *args: None
+    )
     registered = Mock()
     monkeypatch.setattr(ExtensionManager, "register_blueprint_for_ext", registered)
     executor = Mock(return_value=SimpleNamespace(execute_ext_callbacks=lambda *a: None))
@@ -68,7 +68,9 @@ def test_device_registration_rechecks_discovery_and_instance_policy(monkeypatch)
     manager._services = {"addon": allowed}
     manager.extension_enabled = Mock(return_value=False)
     extractor = Mock(return_value=[])
-    monkeypatch.setattr(ExtensionManager, "extract_thing_classes_from_extension", extractor)
+    monkeypatch.setattr(
+        ExtensionManager, "extract_thing_classes_from_extension", extractor
+    )
     manager.register_devices_from_ext(allowed)
     manager.extension_enabled.assert_called_once_with("addon")
     extractor.assert_not_called()
@@ -109,7 +111,9 @@ def test_sidebar_and_injections_ignore_legacy_user_selection():
             return "bottom-marker"
 
     addon = Addon()
-    manager = SimpleNamespace(services={addon.id: addon}, extension_enabled=lambda _id: True)
+    manager = SimpleNamespace(
+        services={addon.id: addon}, extension_enabled=lambda _id: True
+    )
     specter = SimpleNamespace(service_manager=manager)
     env.globals["url_for"] = lambda endpoint, **kw: "/" + endpoint
     for path, marker in (
@@ -120,7 +124,11 @@ def test_sidebar_and_injections_ignore_legacy_user_selection():
     ):
         template = env.get_template(path)
         for legacy in ([], [addon.id]):
-            assert marker in template.render(specter=specter, current_user=SimpleNamespace(services=legacy))
+            assert marker in template.render(
+                specter=specter, current_user=SimpleNamespace(services=legacy)
+            )
         manager.extension_enabled = lambda _id: False
-        assert marker not in template.render(specter=specter, current_user=SimpleNamespace(services=[addon.id]))
+        assert marker not in template.render(
+            specter=specter, current_user=SimpleNamespace(services=[addon.id])
+        )
         manager.extension_enabled = lambda _id: True
