@@ -29,10 +29,42 @@ def test_electrum_callbacks_use_same_internal_inventory_as_routes():
         CallbackExecutor,
     )
 
-    executor = CallbackExecutor({}, enforce_opt_in=True)
+    executor = CallbackExecutor(
+        {}, enforce_opt_in=True, extension_enabled=lambda name: name == "electrum"
+    )
     callback = SimpleNamespace(id="after_serverpy_init_app")
     assert executor.callback_allowed(SimpleNamespace(id="electrum"), callback)
     assert not executor.callback_allowed(SimpleNamespace(id="faucet"), callback)
+
+
+def test_enabled_external_can_append_to_internal_middleware_without_request():
+    from unittest.mock import patch
+    from cryptoadvance.specter.managers.service_manager.callback_executor import (
+        CallbackExecutor,
+    )
+    from cryptoadvance.specter.services.callbacks import adjust_view_model
+
+    internal = SimpleNamespace(
+        id="electrum", callback_adjust_view_model=lambda model: model + ["internal"]
+    )
+    external = SimpleNamespace(
+        id="addon", callback_adjust_view_model=lambda model: model + ["external"]
+    )
+    enabled = {"electrum"}
+    executor = CallbackExecutor(
+        {}, enforce_opt_in=True, extension_enabled=lambda name: name in enabled
+    )
+    with patch.object(
+        CallbackExecutor, "services_sorted", property(lambda self: [internal, external])
+    ):
+        assert executor.execute_ext_callbacks(adjust_view_model, []) == ["internal"]
+        enabled.add("addon")
+        assert executor.execute_ext_callbacks(adjust_view_model, []) == [
+            "internal",
+            "external",
+        ]
+        enabled.remove("addon")
+        assert executor.execute_ext_callbacks(adjust_view_model, []) == ["internal"]
 
 
 def test_device_deepcopy_preserves_live_manager_and_copies_mutable_keys(tmp_path):

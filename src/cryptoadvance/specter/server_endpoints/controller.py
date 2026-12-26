@@ -14,7 +14,6 @@ from werkzeug.exceptions import MethodNotAllowed, NotFound
 
 from ..server_endpoints import flash
 from ..services.callbacks import flask_before_request
-from ..services.inventory import INTERNAL
 from ..specter_error import (
     ExtProcTimeoutException,
     SpecterError,
@@ -215,15 +214,11 @@ def require_extension_opt_in():
     )
     if extension_id is None or request.endpoint.endswith(".static"):
         return
-    # These bundled services are used by Specter's core runtime, independently
-    # of per-user add-on selection. Preserve their existing route-level auth;
-    # notably the notifications broadcaster websocket has no user session.
-    if extension_id in INTERNAL.values():
-        return
-    if not current_user.is_authenticated:
-        return app.login_manager.unauthorized()
-    if extension_id not in (current_user.services or []):
-        return "Extension is not enabled for this user", 403
+    # Do not let a self-reported reserved ID bypass classification. Internal
+    # routes keep their own authentication (the websocket has no session).
+    manager = app.specter.service_manager
+    if not manager.extension_enabled(extension_id):
+        return "Extension is not enabled for this instance", 403
 
 
 @app.before_request

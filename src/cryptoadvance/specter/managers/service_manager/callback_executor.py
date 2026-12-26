@@ -6,12 +6,10 @@ from cryptoadvance.specter.util.reflection import (
     get_subclasses,
 )
 from flask import current_app as app
-from flask import has_request_context, url_for
+from flask import url_for
 from flask.blueprints import Blueprint
-from flask_login import current_user
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
-from cryptoadvance.specter.services.inventory import INTERNAL
 
 from ...services.service import Service
 from ...services.callbacks import *
@@ -25,33 +23,20 @@ logger = logging.getLogger(__name__)
 class CallbackExecutor:
     """encapsulating the complexities of the extension callbacks"""
 
-    def __init__(self, extensions, enforce_opt_in=False):
+    def __init__(self, extensions, enforce_opt_in=False, extension_enabled=None):
         self._extensions = extensions
         self.enforce_opt_in = enforce_opt_in
+        self.extension_enabled = extension_enabled
 
     def callback_allowed(self, ext, callback):
-        """Request callbacks have a user; lifecycle/scheduler callbacks do not.
+        """The instance-wide policy applies to every callback, including jobs.
 
-        Merely having a Flask request context is not enough: a process-wide
-        callback can also be invoked during an HTTP request.
+        Callback ordering and middleware behavior are handled by the executor;
+        internal status never reserves a callback name from external add-ons.
         """
-        if not self.enforce_opt_in or ext.id in INTERNAL.values():
-            return True
-        user_callbacks = {
-            "add_settingstabs",
-            "add_wallettabs",
-            "adjust_view_model",
-            "flask_before_request",
-            "flash",
-            "create_and_show_notification",
-        }
-        if callback.id not in user_callbacks:
-            return False  # no process-global add-on work based on one user's consent
-        return (
-            has_request_context()
-            and current_user.is_authenticated
-            and ext.id in (current_user.services or [])
-        )
+        return not self.enforce_opt_in or (
+            self.extension_enabled or app.specter.service_manager.extension_enabled
+        )(ext.id)
 
     def execute_ext_callbacks(self, callback, *args, **kwargs):
         """will execute the callback function for each extension which has defined that method
