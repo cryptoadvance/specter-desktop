@@ -20,7 +20,10 @@ requires instance-wide admin opt-in; no second hardcoded allowlist is needed.
 These are explicit policy decisions, not rules inferred from package location.
 Internal module/ID mismatches and attempts to reuse a reserved internal ID
 stay off. External modules must originate from the trusted configured discovery
-list (not an extension's self-reported name), and duplicate IDs are rejected.
+list (not an extension's self-reported name). Invalid identities are skipped
+before construction/controller import. Duplicate IDs abort startup, including
+those of unclassified extensions; administrators should resolve collisions in
+their configured extension list rather than silently accepting either module.
 A string match does not authenticate installed code. Never use user selections
 as evidence of admin consent or as wallet authorization.
 
@@ -39,5 +42,13 @@ for a different provider without revisiting this upgrade rule.
 
 Missing or malformed lists grant nothing. Internal IDs in legacy lists have
 no opt-in effect; unknown IDs have no effect without a matching discovered
-provider. `User.services` is separate and is not migrated. This policy layer
-alone does not replace the draft's remaining per-user gates.
+provider. `User.services` is separate and is not migrated. Routes, callbacks,
+template injection, the sidebar and device choices now read the instance
+policy instead of the legacy per-user selection; existing user wallet/data
+authorization still applies. With login disabled, there is no authenticated
+admin who can change the selection through the chooser. A disabled
+non-internal extension is denied functional routes immediately, but full
+unloading/re-enabling across an existing process may require a manual
+restart. Discovery still constructs configured non-internal extensions while
+inactive to obtain catalog metadata; constructor/import side effects require
+an individual audit before this draft is merge-ready.
