@@ -198,7 +198,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "prod" %}
-                    {{ selectable_plugin_card(plugin, selected_services, can_select) }}
+                    {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}
         </div>
@@ -207,7 +207,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "beta" %}
-                    {{ selectable_plugin_card(plugin, selected_services, can_select) }}
+                    {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}
             {{ plugin_card('Slush Pool', 'Import your mining rewards history', "https://github.com/kdmukai/slushpool-importer/raw/fc62445d9e1ac304cb7f0bc25ede9618bd9403dc/src/kdmukai/specterext/slushpool/static/slushpool/img/slushpool_icon.png", "https://github.com/kdmukai/slushpool-importer") }}
@@ -217,7 +217,7 @@
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
                 {% if plugin.__class__.devstatus == "alpha" %}
-                    {{ selectable_plugin_card(plugin, selected_services, can_select) }}
+                    {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}
             {{ plugin_card("Specter Dice", "Simulate Satoshi Dice on Regtest", "https://github.com/k9ert/specterext-dice/raw/v0.0.0-pre1/src/k9ert/specterext/dice/static/dice/dice_logo.png","https://github.com/k9ert/specterext-dice") }}

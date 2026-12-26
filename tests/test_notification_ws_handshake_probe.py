@@ -28,6 +28,9 @@ def test_sessionless_broadcaster_handshake_through_route_gate(app_no_node, monke
     app.extensions.setdefault("specter_extension_blueprints", {})[
         notifications_endpoint.name
     ] = "notifications"
+    app.specter.service_manager._extension_modules[
+        "notifications"
+    ] = "cryptoadvance.specterext.notifications.service"
     notification_manager = SimpleNamespace(websocket_tokens={})
     notification_manager.websockets_server = WebsocketServer(notification_manager)
     app.specter.ext["notifications"] = SimpleNamespace(
