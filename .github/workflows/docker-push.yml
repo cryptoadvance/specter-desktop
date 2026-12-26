@@ -1,15 +1,16 @@
-name: Build Docker container on push
+name: Build Docker container on master / manual branch dispatch
 
 on:
   push:
-    # The merge queue creates temporary `gh-readonly-queue/<base>/pr-<n>-<sha>`
-    # branches for every queue entry. Without this exclusion every queued PR
-    # would push a throw-away ghcr.io image tagged with that branch name.
-    branches-ignore:
-      - "gh-readonly-queue/**"
+    branches:
+      - master
+  # Branch images are still available when explicitly requested.
+  workflow_dispatch:
 
 jobs:
   build:
+    # Release tags use docker-tag.yml, which sets the release version build arg.
+    if: github.ref_type == 'branch'
     name: Build image
     runs-on: ubuntu-24.04
 
@@ -24,7 +25,7 @@ jobs:
 
       - name: Set env variables
         run: |
-          echo "BRANCH=$(echo ${GITHUB_REF#refs/heads/} | sed 's/\//-/g')" >> $GITHUB_ENV
+          echo "BRANCH=${GITHUB_REF_NAME//\//-}" >> "$GITHUB_ENV"
           REPO_OWNER=${{ github.repository_owner }}
           echo "IMAGE_NAME=${REPO_OWNER,,}/${GITHUB_REPOSITORY#*/}" >> $GITHUB_ENV
 

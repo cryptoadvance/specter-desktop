@@ -37,3 +37,35 @@ acc223af46c178064c132b235392476f66d486453ddbd6bca6f1f8411547da78  bitcoin-27.2-x
 5f779dbf911e75c4ca4a57b04f972a52006ed49de3519c640fef99a596b22e0e  bitcoin-27.2-win64-setup-unsigned.exe
 e92e8531f50915a74790689e6143d8d712b471233c38231f60bfa40ffb820bca  bitcoin-27.2-win64-unsigned.tar.gz
 82e18f768aa5962b3c002d7f5d6ec9338896804f48406af4b5054c927575dbdf  bitcoin-27.2-win64.zip
+
+# Bitcoin Core 32.1: https://bitcoincore.org/bin/bitcoin-core-32.1/SHA256SUMS
+# SHA256SUMS.asc verified against fanquake primary E777299FC265DD04793070EB944D35F9AC3DB76A
+# (VALIDSIG signing subkey CFB16E21C950F67FA95E558F2EEB9F5CC09526C1).
+16f64d6b179e3988756e0808f8a7877040d2f649036fdd98289537a7b345e07e  bitcoin-32.1-aarch64-linux-gnu-debug.tar.gz
+7ed37c7373eb6aa3e3f72842596a1afeba1b223717033cade9842b25773e1922  bitcoin-32.1-aarch64-linux-gnu.tar.gz
+a1599a2b4718b12b83dd586e98a5bea22da78bc276f813ab4266b7d89affec91  bitcoin-32.1-arm-linux-gnueabihf-debug.tar.gz
+d3eb66edc34be230667d925a30e2b590c0671cd65e0302bfc5c6aa57fd3eb9a6  bitcoin-32.1-arm-linux-gnueabihf.tar.gz
+cd3dcdacb4ff861e862b2d7df4786ecef66472e2468dca1673a70dd761e064e7  bitcoin-32.1-arm64-apple-darwin.tar.gz
+6fb94e4d2254bf45f0f58a6679c10f16206c5e885be8541fd974d395fe49d46c  bitcoin-32.1-arm64-apple-darwin.zip
+ae176c10be5bd5a93c241c25b6bd0e61a449cc199b31714cb31e3e882454c856  bitcoin-32.1-arm64-apple-darwin-codesigning.tar.gz
+0bb7c016533d78e39f239636a624b383b6d29f72eae0a2f3d4e6ee8ba774ba41  bitcoin-32.1-arm64-apple-darwin-unsigned.tar.gz
+4d18a36efe2fb04ccf64d0208d63c4a582491ee9c2da9dfe782b02ed5afec653  bitcoin-32.1-arm64-apple-darwin-unsigned.zip
+4c4dfdbea1e099bf36338a56c33e7441f8b3e618a17bf0a7b4258ecc3b9b9c2d  bitcoin-32.1-codesignatures-32.1.tar.gz
+a5f2f61e32cf7f790641c9ec306a3c88ca7b5a556946956b1f35ffd7e27813f9  bitcoin-32.1.tar.gz
+03ba7ad6fafb055a402c7ff47a057f756abaf8b0b0ca5098f924844c16695f52  bitcoin-32.1-powerpc64-linux-gnu-debug.tar.gz
+8e53a009e08d82c71b07f2464895fd1b04a960f51ff5239bd86c03d5d256c707  bitcoin-32.1-powerpc64-linux-gnu.tar.gz
+58f0244f2a579c24cce1a5db4964077efb723ed77a79a0e70782cc3ee9327770  bitcoin-32.1-riscv64-linux-gnu-debug.tar.gz
+bb2baffb815972e4ec8f188fa32bd76aec19a3b2c798c1f4093ad619de2d1388  bitcoin-32.1-riscv64-linux-gnu.tar.gz
+53b1e6ffd92843ca82ef4a737d7a53cb0a9fab15816a417a41f12fc954071447  bitcoin-32.1-x86_64-apple-darwin.tar.gz
+c23e112cfce25918789cfb639b49d896c2d6ab450c226b55f981222ef9744d52  bitcoin-32.1-x86_64-apple-darwin.zip
+ada2d2c6c4acb3ba6647212f67acb5011b4e2b6f3aa9f975e3a7ef9f9fc13443  bitcoin-32.1-x86_64-apple-darwin-codesigning.tar.gz
+1902cf2d6fc3da5e3dbd6572ec0acd7d1a3a7596695f860dce6ea2397eb90836  bitcoin-32.1-x86_64-apple-darwin-unsigned.tar.gz
+96727131d3bfe169513470452be1326392f9a6ab8b419567601b01709dc4a0ae  bitcoin-32.1-x86_64-apple-darwin-unsigned.zip
+21c2c22c5a871f9e1076f371c58b99cc9bb0489785f6e519e5c8197c782e371b  bitcoin-32.1-x86_64-linux-gnu-debug.tar.gz
+61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963  bitcoin-32.1-x86_64-linux-gnu.tar.gz
+d4cc64d500fa7713b5e2f3b9d46a215def3c4ed91aa46bf13e4de1a042bf9aa2  bitcoin-32.1-win64-setup.exe
+b5b0c2cd007d69e96880907c79f9ae19ae82728f95fc8c923b4a07dab795b45d  bitcoin-32.1-win64.zip
+30bc5c536b7023b8b14208ca7fd38be63b48e6f3e6ab507fc0e8fea0b9c4b035  bitcoin-32.1-win64-codesigning.tar.gz
+613fa642aa54ea2164e3baa4736785911c621a3bf12793313610e39349dae1b9  bitcoin-32.1-win64-debug.zip
+63f315a0766e3cf2b150f528b02da028530a771162220b67879098fa6084c3f1  bitcoin-32.1-win64-setup-unsigned.exe
+4ed46c5791bff47d0dea55bb4034db63574a70211cb59c413cb0b58565c5063d  bitcoin-32.1-win64-unsigned.zip

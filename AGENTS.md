@@ -77,8 +77,8 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 | Release | `release.yml` | Tag push `v*` | pip + specterd + Electron for Linux/Win/macOS + GPG-sign `SHA256SUMS` |
 | Black Linter | `zblack.yml` | PR, push | `psf/black@26.3.0` action pinned to Black 22.3.0, python-3.12 |
 | TOC Generator | `toc.yml` | Push | Auto-generates TOCs for `README.md`, `docs/faq.md`, `docs/development.md` |
-| Docker Push | `docker-push.yml` | Push to any branch | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<branch>` |
-| Docker Tag | `docker-tag.yml` | Tag push `v*` | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<tag>` |
+| Docker Push | `docker-push.yml` | Push to master; manual branch dispatch | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<branch>` |
+| Docker Tag | `docker-tag.yml` | Tag push `v*`; manual tag dispatch | Multi-arch image → `ghcr.io/cryptoadvance/specter-desktop:<tag>` |
 | Extension Compat | `extension-compat.yml` | PR touching `requirements.*`/`pyproject.toml` | Installs full lock, imports every bundled extension, runs `pip check` |
 | specterd Build Smoke | `test-specterd-build.yml` | PR touching `pyinstaller/`, `requirements*`, `src/**` | Builds specterd on Linux and runs `--help` |
 | Electron Smoke | `electron-smoketest.yml` | PR touching `pyinstaller/electron/**` | Smoke test Electron packaging |
@@ -207,8 +207,8 @@ Release builds live in `.github/workflows/release.yml` (triggered by tag push). 
 ## Dependencies
 
 ```bash
-# After changing requirements.in:
-pip-compile --generate-hashes requirements.in
+# Python 3.10, pip-tools 7.6.2 (see docs/development.md):
+pip-compile --allow-unsafe --generate-hashes requirements.in
 ```
 
 Hash-pinned requirements for reproducibility and security. Don't bypass `--require-hashes`.

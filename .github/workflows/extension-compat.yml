@@ -42,7 +42,6 @@ jobs:
           import sys
           
           extensions = [
-              ('cryptoadvance.specterext.swan.service', 'Swan (internal)'),
               ('cryptoadvance.specterext.liquidissuer.service', 'LiquidIssuer'),
               ('cryptoadvance.specterext.devhelp.service', 'DevHelp (internal)'),
               ('cryptoadvance.specterext.notifications.service', 'Notifications (internal)'),

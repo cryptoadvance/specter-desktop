@@ -33,7 +33,7 @@ class DevhelpService(Service):
 
     sort_priority = 2
 
-    # ServiceEncryptedStorage field names for Swan
+    # ServiceEncryptedStorage field names
     SPECTER_WALLET_ALIAS = "wallet"
 
     @classmethod
@@ -55,7 +55,7 @@ class DevhelpService(Service):
 
     @classmethod
     def set_associated_wallet(cls, wallet: Wallet):
-        """Set the Specter `Wallet` that is currently associated with Swan auto-withdrawals"""
+        """Set the Specter `Wallet` that is currently associated with this service"""
         cls.update_current_user_service_data({cls.SPECTER_WALLET_ALIAS: wallet.alias})
 
     @classmethod

@@ -22,7 +22,6 @@ from cryptoadvance.specter.services.service import Service
 from cryptoadvance.specterext.devhelp.service import DevhelpService
 from cryptoadvance.specterext.electrum.service import ElectrumService
 from cryptoadvance.specterext.spectrum.service import SpectrumService
-from cryptoadvance.specterext.swan.service import SwanService
 
 
 def test_get_module_from_class():
@@ -65,11 +64,11 @@ def test_get_package_dir_for_subclasses_of():
 def test_get_classlist_from_importlist(caplog):
     caplog.set_level(logging.DEBUG)
     modulelist = [
-        "cryptoadvance.specterext.swan.service",
+        "cryptoadvance.specterext.electrum.service",
     ]
     classlist = get_classlist_of_type_clazz_from_modulelist(Service, modulelist)
     assert len(classlist) == 1  # Happy to remove that at some point
-    assert SwanService in classlist
+    assert ElectrumService in classlist
     classlist = get_classlist_of_type_clazz_from_modulelist(
         Device, ["cryptoadvance.specter.devices.bitbox02"]
     )
@@ -86,15 +85,15 @@ def test_get_classlist_skips_missing_module(caplog):
     Regression test for #2496."""
     caplog.set_level(logging.WARNING)
     modulelist = [
-        "cryptoadvance.specterext.swan.service",
+        "cryptoadvance.specterext.electrum.service",
         "cryptoadvance.specterext.nonexistent_extension.service",
         "cryptoadvance.specterext.devhelp.service",
     ]
     classlist = get_classlist_of_type_clazz_from_modulelist(
         Service, modulelist, skip_missing=True
     )
-    # Should load swan and devhelp, skip the missing one
-    assert SwanService in classlist
+    # Should load electrum and devhelp, skip the missing one
+    assert ElectrumService in classlist
     assert DevhelpService in classlist
     assert len(classlist) == 2
     # Should have logged a warning about the missing module
@@ -178,7 +177,6 @@ def test_get_subclasses_for_class(caplog):
     classlist = get_subclasses_for_clazz(SpecterMigration)
     assert len(classlist) >= 3
     classlist = get_subclasses_for_clazz(Service)
-    assert len(classlist) == 5  # Happy to remove that at some point
-    assert SwanService in classlist
+    assert len(classlist) == 4  # Happy to remove that at some point
     assert ElectrumService in classlist
     assert DevhelpService in classlist

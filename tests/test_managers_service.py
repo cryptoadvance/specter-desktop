@@ -8,20 +8,20 @@ from flask import Flask
 from cryptoadvance.specter.managers.service_manager import ExtensionManager
 from cryptoadvance.specter.services.callbacks import after_serverpy_init_app
 
-from cryptoadvance.specterext.swan.service import SwanService
-from cryptoadvance.specterext.swan.service import SwanClient
 from cryptoadvance.specterext.devhelp.service import DevhelpService
+from cryptoadvance.specterext.devhelp.devices.devhelpdevice import DevhelpDevice
+from cryptoadvance.specterext.electrum.service import ElectrumService
 
 
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
     ctx = mock_flaskapp.app_context()
     ctx.push()
     sm = ExtensionManager(mock_specter, "alpha")
-    # We have passed the TestConfig which is (hopefully) not existing in the Swan Extension
+    # We have passed the TestConfig which is (hopefully) not existing in the Devhelp Extension
     # So the ExtensionManager will move up the dependency tree of TestConfig until it finds
     # a Config and will copy the keys into the flask-config
-    assert mock_flaskapp.config["SWAN_API_URL"] == "https://api.dev.swanbitcoin.com"
-    assert sm.services["swan"] != None
+    assert mock_flaskapp.config["DEVELOPER_JAVASCRIPT_PYTHON_CONSOLE"] == False
+    assert sm.services["devhelp"] != None
 
     sm.execute_ext_callbacks(after_serverpy_init_app, scheduler=None)
 
@@ -29,10 +29,10 @@ def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
 def test_is_class_from_loaded_extension(mock_specter, mock_flaskapp):
     with mock_flaskapp.app_context():
         sm = ExtensionManager(mock_specter, "alpha")
-        assert type(sm.services_sorted[0]) == SwanService
-        assert sm.is_class_from_loaded_extension(SwanClient)
-        assert sm.is_class_from_loaded_extension(SwanService)
-        assert not sm.is_class_from_loaded_extension(DevhelpService)
+        assert type(sm.services_sorted[0]) == DevhelpService
+        assert sm.is_class_from_loaded_extension(DevhelpDevice)
+        assert sm.is_class_from_loaded_extension(DevhelpService)
+        assert not sm.is_class_from_loaded_extension(ElectrumService)
 
 
 @pytest.mark.skip(reason="The .buildenv directoy does not exist on the CI-Infra")
@@ -50,14 +50,14 @@ def test_ExtensionManager_get_service_x_dirs(caplog):
         )
         # however, in the real build, you get something like:
         # ../.buildenv/lib/python3.8/site-packages/cryptoadvance/specter/services/swan/templates
-        assert f"{expected_folder}/cryptoadvance/specterext/swan/templates" in [
+        assert f"{expected_folder}/cryptoadvance/specterext/devhelp/templates" in [
             str(dir) for dir in dirs
         ]
         for path in dirs:
             assert str(path).endswith("templates")
 
         dirs = ExtensionManager.get_service_x_dirs("static")
-        assert f"{expected_folder}/cryptoadvance/specterext/swan/static" in [
+        assert f"{expected_folder}/cryptoadvance/specterext/devhelp/static" in [
             str(dir) for dir in dirs
         ]
         print(dirs)
@@ -73,7 +73,6 @@ def test_ServiceManager_get_service_packages(caplog):
     packages = ExtensionManager.get_service_packages()
     assert "cryptoadvance.specterext.electrum.service" in packages
     assert "cryptoadvance.specterext.electrum.devices.electrum" in packages
-    assert "cryptoadvance.specterext.swan.service" in packages
     assert "cryptoadvance.specterext.electrum.devices.electrum" in packages
     assert "cryptoadvance.specterext.devhelp.service" in packages
     assert "cryptoadvance.specterext.liquidissuer.service" in packages
@@ -193,29 +192,17 @@ def test_ServiceManager_get_service_packages(caplog):
             [
                 package
                 for package in packages
-                if package.startswith("cryptoadvance.specterext.swan.")
-            ]
-        )
-        == 3
-    )
-
-    # service, controller, config
-    assert (
-        len(
-            [
-                package
-                for package in packages
                 if package.startswith("oren-z0.specterext.timelockrecovery.")
             ]
         )
         == 3
     )
 
-    # Sum it up: 31
+    # Sum it up
     for package in sorted(packages):
         print(package)
 
-    assert len(packages) == 34
+    assert len(packages) == 31
 
 
 def test_ServiceManager_make_path_relative(caplog):
@@ -245,7 +232,7 @@ def mock_flaskapp(mock_specter):
 
     flaskapp_mock = Flask(__name__)
     flaskapp_mock.config["EXTENSION_LIST"] = [
-        "cryptoadvance.specterext.swan.service",
+        "cryptoadvance.specterext.devhelp.service",
     ]
     flaskapp_mock.config["ISOLATED_CLIENT_EXT_URL_PREFIX"] = "/spc/ext"
     flaskapp_mock.config["EXT_URL_PREFIX"] = "/ext"
