@@ -1613,7 +1613,8 @@ class Wallet(AbstractWallet):
         account_map_dict = {
             "label": self.name,
             "blockheight": self.blockheight,
-            "descriptor": self.recv_descriptor,
+            # Export both branches; embit serializes them as BIP 389 /<0;1>/*.
+            "descriptor": add_checksum(self.descriptor.to_string()),
             "devices": [{"type": d.device_type, "label": d.name} for d in self.devices],
         }
         return json.dumps(account_map_dict)
