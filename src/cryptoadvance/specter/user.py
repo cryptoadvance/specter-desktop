@@ -299,7 +299,9 @@ class User(UserMixin):
             self.specter.data_folder, f"devices{self.folder_id}"
         )
         if self._device_manager is None:
-            self._device_manager = DeviceManager(devices_folder)
+            self._device_manager = DeviceManager(
+                devices_folder, getattr(self.specter, "service_manager", None)
+            )
         else:
             self._device_manager.update(data_folder=devices_folder)
 

@@ -243,7 +243,10 @@ def test_existing_hot_wallet_rejects_mismatched_root_before_any_mutation(monkeyp
         setup_device=Mock(),
         add_hot_wallet_keys=Mock(),
     )
-    manager = SimpleNamespace(get_by_alias=lambda alias: device)
+    manager = SimpleNamespace(
+        get_by_alias=lambda alias: device,
+        supported_devices=[BitcoinCoreWatchOnly],
+    )
     app = Flask(__name__)
     app.specter = SimpleNamespace(
         device_manager=manager, wallet_manager=object(), chain="main"

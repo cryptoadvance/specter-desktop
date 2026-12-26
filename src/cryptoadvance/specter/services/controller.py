@@ -9,6 +9,7 @@ from flask_login import current_user, login_required
 
 from ..server_endpoints import flash
 from ..services import ExtensionException
+from ..services.inventory import admin_selection, classify_extension
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,57 @@ def choose():
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,
         services=app.specter.service_manager.services_sorted,
+        selected_services=admin_selection(app.specter.config),
+        can_select=(
+            current_user.is_authenticated
+            and current_user.is_admin
+            and not app.config["LOGIN_DISABLED"]
+        ),
+        internal_services=frozenset(
+            service_id
+            for service_id, module in app.specter.service_manager._extension_modules.items()
+            if classify_extension(module, service_id) == "internal"
+        ),
     )
+
+
+@services_endpoint.route("/choose/<service_id>/selection", methods=["POST"])
+@login_required
+def select_service(service_id):
+    """Persist the administrator's instance-wide choice without restarting.
+
+    Flask-WTF's application-wide CSRF protection checks this POST before dispatch.
+    """
+    if app.config["LOGIN_DISABLED"] or not current_user.is_admin:
+        return "Administrator authentication is required", 403
+    manager = app.specter.service_manager
+    try:
+        manager.get_service(service_id)
+    except ExtensionException:
+        return "Unknown service", 404
+    kind = classify_extension(manager._extension_modules.get(service_id), service_id)
+    if kind == "internal":
+        return "Core service cannot be selected here", 400
+    if kind != "non-internal":
+        return "Unclassified service", 403
+
+    action = request.form.get("action")
+    if action not in ("enable", "disable"):
+        return "Invalid action", 400
+    # Discard stale/internal IDs from older configurations before persisting.
+    selected = {
+        name
+        for name in admin_selection(app.specter.config)
+        if name in manager._services
+        and classify_extension(manager._extension_modules.get(name), name)
+        == "non-internal"
+    }
+    if action == "enable":
+        selected.add(service_id)
+    else:
+        selected.discard(service_id)
+    manager.set_active_services(sorted(selected))
+    return redirect(url_for("services_endpoint.choose"))
 
 
 @services_endpoint.route(
@@ -66,6 +117,8 @@ def associate_addr(wallet_alias, address):
     if request.method == "POST":
         service_id = request.form["service_id"]
         wallet = app.specter.wallet_manager.get_by_alias(wallet_alias)
+        if not app.specter.service_manager.extension_enabled(service_id):
+            return "Extension is not enabled for this instance", 403
         service_cls = app.specter.service_manager.get_service(service_id)
         service_cls.reserve_address(wallet=wallet, address=address)
         return redirect(
@@ -74,13 +127,11 @@ def associate_addr(wallet_alias, address):
 
     addr_obj = wallet.get_address_obj(address=address)
 
-    # Inject the User's active Services
-    services = []
-    for service_id in current_user.services:
-        try:
-            services.append(app.specter.service_manager.get_service(service_id))
-        except ExtensionException:
-            pass
+    services = [
+        service
+        for service in app.specter.service_manager.services.values()
+        if app.specter.service_manager.extension_enabled(service.id)
+    ]
 
     return render_template(
         "services/associate_addr.jinja",

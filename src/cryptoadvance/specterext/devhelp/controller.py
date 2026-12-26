@@ -59,12 +59,6 @@ def settings_get():
 @devhelp_endpoint.route("/settings", methods=["POST"])
 @login_required
 def settings_post():
-    show_menu = request.form["show_menu"]
-    user = app.specter.user_manager.get_user()
-    if show_menu == "yes":
-        user.add_service(DevhelpService.id)
-    else:
-        user.remove_service(DevhelpService.id)
     used_wallet_alias = request.form.get("used_wallet")
     if used_wallet_alias != None:
         wallet = current_user.wallet_manager.get_by_alias(used_wallet_alias)

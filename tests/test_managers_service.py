@@ -2,8 +2,10 @@ import logging
 import sys
 import pytest
 from pathlib import PosixPath, Path
+from types import SimpleNamespace
 import os
 from unittest.mock import MagicMock
+from unittest.mock import patch
 from flask import Flask
 from cryptoadvance.specter.managers.service_manager import ExtensionManager
 from cryptoadvance.specter.services.callbacks import after_serverpy_init_app
@@ -11,6 +13,212 @@ from cryptoadvance.specter.services.callbacks import after_serverpy_init_app
 from cryptoadvance.specterext.devhelp.service import DevhelpService
 from cryptoadvance.specterext.devhelp.devices.devhelpdevice import DevhelpDevice
 from cryptoadvance.specterext.electrum.service import ElectrumService
+from cryptoadvance.specter.services.service import Extension
+
+
+def test_disabled_extension_discovery_does_not_create_storage(tmp_path):
+    class CatalogExtension(Extension):
+        id = "catalog-only"
+        name = "Catalog only"
+
+    specter = SimpleNamespace(data_folder=str(tmp_path))
+    disabled = CatalogExtension(active=False, specter=specter)
+    folder = tmp_path / "extensions" / "catalog-only"
+    assert disabled.data_folder == str(folder)
+    assert not folder.exists()
+
+    enabled = CatalogExtension(active=True, specter=specter)
+    assert enabled.data_folder == str(folder)
+    assert not folder.exists()
+    assert enabled.ensure_data_folder() == str(folder)
+    assert folder.is_dir()
+    (folder / "existing.txt").write_text("retained")
+    enabled.ensure_data_folder()
+    assert (folder / "existing.txt").read_text() == "retained"
+
+
+def test_global_service_flag_alone_must_not_create_addon_storage(tmp_path):
+    """An admin-wide setting must not authorize per-user runtime side effects."""
+
+    class CatalogExtension(Extension):
+        id = "catalog-only"
+        name = "Catalog only"
+
+    specter = SimpleNamespace(data_folder=str(tmp_path))
+    # ExtensionManager passes active=True for config['services'] even if no
+    # user has selected this extension. No user consent is represented here.
+    CatalogExtension(active=True, specter=specter)
+    assert not (tmp_path / "extensions" / "catalog-only").exists()
+
+
+def test_global_device_policy(tmp_path, monkeypatch):
+    from flask_login import LoginManager, login_user
+    from werkzeug.exceptions import Forbidden
+    from cryptoadvance.specter.devices import __all__ as all_devices
+    from cryptoadvance.specter.devices.generic import GenericDevice
+    from cryptoadvance.specter.server_endpoints.devices import (
+        new_device_keys,
+        new_device_mnemonic,
+        new_device_manual,
+    )
+    from cryptoadvance.specter.specter import Specter
+    from cryptoadvance.specter.specter_error import SpecterError
+    from cryptoadvance.specter.user import User
+    from cryptoadvance.specterext.electrum.devices.electrum import Electrum
+
+    class OptionalDevice(GenericDevice):
+        device_type = "optional-test"
+
+    class Instance:
+        extension_enabled = Specter.extension_enabled
+        data_folder = str(tmp_path)
+        config = {
+            "services": [],
+            "uid": "test",
+            "testing": {"allow_threading_for_testing": False},
+        }
+        chain, is_liquid, node, rpc = "main", False, MagicMock(), None
+
+        def update_services(self, names):
+            self.config["services"] = names
+
+    instance = Instance()
+    manager = ExtensionManager.__new__(ExtensionManager)
+    instance.service_manager = manager
+    manager.specter = instance
+    manager._extension_modules = {
+        "electrum": ElectrumService.__module__,
+        "faucet": "cryptoadvance.specterext.faucet.service",
+    }
+    manager._services = {
+        "electrum": ElectrumService(active=True, specter=instance),
+        "faucet": SimpleNamespace(id="faucet", active=False),
+    }
+    extract = manager.extract_thing_classes_from_extension
+
+    def devices(kind, base, ext):
+        if ext.id == "faucet":
+            assert manager.extension_enabled(ext.id)
+            return [OptionalDevice]
+        return extract(kind, base, ext)
+
+    monkeypatch.setattr(
+        ExtensionManager, "extract_thing_classes_from_extension", staticmethod(devices)
+    )
+    alice = User("alice", "alice", None, {}, instance, services=["faucet"])
+    bob = User("bob", "bob", None, {}, instance, services=[])
+    app = Flask(__name__)
+    app.specter = instance
+    app.secret_key = "test"
+    LoginManager(app)
+    before = all_devices[:]
+    try:
+        manager.register_selected_devices()
+        assert OptionalDevice not in all_devices
+        manager.register_selected_devices()
+        assert all_devices.count(Electrum) == 1
+
+        def check(visible):
+            for account in (alice, bob):
+                with app.test_request_context(
+                    "/",
+                    method="POST",
+                    data={
+                        "device_type": OptionalDevice.device_type,
+                        "action": "newcolddevice",
+                    },
+                ):
+                    assert login_user(account)
+                    dm = instance.device_manager = account.device_manager
+                    choices = dm.supported_devices_for_chain(instance)
+                    assert Electrum in choices
+                    assert (OptionalDevice in choices) == visible
+                    if not visible:
+                        for view in (new_device_keys, new_device_mnemonic):
+                            with pytest.raises(Forbidden):
+                                view(OptionalDevice.device_type)
+                        with pytest.raises(Forbidden):
+                            new_device_manual()
+                        with pytest.raises(SpecterError):
+                            dm.add_device("blocked", OptionalDevice.device_type, [])
+
+        check(False)
+        manager.set_active_services(["faucet"])
+        check(True)
+        saved = alice.device_manager.add_device(
+            "private", OptionalDevice.device_type, []
+        )
+        original = Path(saved.fullpath).read_bytes()
+        manager.set_active_services([])
+        check(False)
+        manager.set_active_services(["faucet"])
+        check(True)
+        assert all_devices.count(OptionalDevice) == 1
+        assert Path(saved.fullpath).read_bytes() == original
+        assert alice.device_manager.devices_names == ["private"]
+        assert bob.device_manager.devices_names == []
+        assert alice.wallet_manager.data_folder != bob.wallet_manager.data_folder
+        assert alice.wallet_manager.device_manager is alice.device_manager
+        assert bob.wallet_manager.device_manager is bob.device_manager
+    finally:
+        all_devices[:] = before
+
+
+def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
+    from cryptoadvance.specter.specter import Specter
+    from cryptoadvance.specter.services import ExtensionException
+
+    class Instance:
+        extension_enabled = Specter.extension_enabled
+        data_folder = str(tmp_path)
+        config = {"services": ["stacktrack"]}
+
+        def update_services(self, names):
+            self.config["services"] = names
+
+    class Dynamic(Extension):
+        __module__ = "cryptoadvance.specterext.stacktrack.service"
+        id = "stacktrack"
+        name = "Dynamic"
+        devstatus = "prod"
+
+    class Collision(Dynamic):
+        id = "electrum"
+
+    mock_flaskapp.config.update(
+        EXTENSION_LIST=[
+            ElectrumService.__module__,
+            "cryptoadvance.specterext.faucet.service",
+        ],
+        SERVICES_LOAD_FROM_CWD=True,
+    )
+    with mock_flaskapp.app_context(), patch.object(
+        ExtensionManager, "register_blueprint_for_ext"
+    ) as register, patch.object(
+        ExtensionManager, "configure_service_for_module"
+    ), patch(
+        ExtensionManager.__module__ + ".get_subclasses_for_clazz_in_cwd",
+        return_value=[Dynamic, ElectrumService],
+    ) as dynamic:
+        manager = ExtensionManager(Instance(), "alpha")
+        assert "Unclassified extension stacktrack" in caplog.text
+
+        def active():
+            return {k for k, ext in manager.services.items() if ext.active}
+
+        assert active() == {"electrum"}
+        manager.set_active_services(["faucet", "stacktrack"])
+        assert active() == {"electrum", "faucet"}
+        manager.set_active_services([])
+        assert active() == {"electrum"}
+
+        register.reset_mock()
+        dynamic.return_value = [Collision]
+        with pytest.raises(
+            ExtensionException, match="Duplicate extension ID: electrum"
+        ):
+            ExtensionManager(Instance(), "alpha")
+        register.assert_not_called()
 
 
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):

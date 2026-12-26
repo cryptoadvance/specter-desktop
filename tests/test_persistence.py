@@ -63,9 +63,10 @@ def test_write_wallet(app, monkeypatch, caplog):
     assert "callback failed" in caplog.text
 
 
-def test_write_device(app, a_key, a_tpub_only_key):
+def test_write_device(app_no_node, a_key, a_tpub_only_key):
+    app = app_no_node
     app.specter.device_manager.add_device(
-        "some_name2", "the_type", [a_key, a_tpub_only_key]
+        "some_name2", "other", [a_key, a_tpub_only_key]
     )
     write_device(
         app.specter.device_manager.get_by_alias("some_name2"),

@@ -22,6 +22,7 @@ from flask.blueprints import Blueprint
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
 
+from ...services.inventory import classify_extension
 from ...services.service import Extension, ServiceOptionality
 from ...services import callbacks, ExtensionException
 from ...util.reflection import (
@@ -53,9 +54,16 @@ class ExtensionManager:
         # Ensuring security (especially for the CWD) is NOT done here but
         # in the corresponding (Production)Config
         logger.debug(f"EXTENSION_LIST = {app.config.get('EXTENSION_LIST')}")
-        class_list = get_classlist_of_type_clazz_from_modulelist(
-            Extension, app.config.get("EXTENSION_LIST", []), skip_missing=True
-        )
+        class_list = []
+        configured = {}
+        for module in app.config.get("EXTENSION_LIST", []):
+            for clazz in get_classlist_of_type_clazz_from_modulelist(
+                Extension, [module], skip_missing=True
+            ):
+                class_list.append(clazz)
+                # Reflection accepts prefix matches. Only bind exact origins.
+                if clazz.__module__ == module:
+                    configured[clazz] = module
 
         if app.config.get("SERVICES_LOAD_FROM_CWD", False):
             logger.info("----> starting service discovery dynamic")
@@ -66,8 +74,27 @@ class ExtensionManager:
         else:
             logger.info("----> skipping service discovery dynamic")
         logger.info("----> starting service loading")
-        class_list = set(class_list)  # remove duplicates (shouldn't happen but  ...)
-        for clazz in class_list:
+        # Validate before constructing anything or registering blueprints.
+        discovered = {}
+        self._extension_modules = {}
+        for clazz in dict.fromkeys(class_list):
+            if clazz.id in discovered:
+                raise ExtensionException(f"Duplicate extension ID: {clazz.id}")
+            discovered[clazz.id] = clazz
+            module = configured.get(clazz)
+
+            if classify_extension(module, clazz.id) == "unknown":
+                logger.warning(
+                    "Unclassified extension %s (%s); inactive pending review",
+                    clazz.id,
+                    clazz.__module__,
+                )
+
+        for clazz in discovered.values():
+            # Unknown origins/identities are invalid, not a catalog policy tier.
+            # In particular, never construct them or import their controllers.
+            if classify_extension(configured.get(clazz), clazz.id) == "unknown":
+                continue
             compare_map = {"alpha": 1, "beta": 2, "prod": 3}
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
                 logger.info(
@@ -76,22 +103,31 @@ class ExtensionManager:
                 # First configure the service
                 self.configure_service_for_module(clazz)
                 # Now activate it
+                self._extension_modules[clazz.id] = configured.get(clazz)
                 self._services[clazz.id] = clazz(
-                    active=clazz.id in self.specter.config.get("services", []),
+                    active=self.extension_enabled(clazz.id),
                     specter=self.specter,
                 )
                 self.specter.ext[clazz.id] = self._services[clazz.id]
                 # maybe register the blueprint
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
-                self.register_devices_from_ext(self._services[clazz.id])
-                logger.info(f"Extension {clazz.__name__} activated ({clazz.devstatus})")
+
+                logger.info(f"Extension {clazz.__name__} loaded ({clazz.devstatus})")
             else:
                 logger.info(
                     f"Extension {clazz.__name__} not activated due to devstatus ( {self.devstatus_threshold} > {clazz.devstatus} )"
                 )
         logger.info("----> finished service processing")
-        self.callback_executor = CallbackExecutor(self.services)
+        self.callback_executor = CallbackExecutor(
+            self.services, enforce_opt_in=True, extension_enabled=self.extension_enabled
+        )
         self.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
+
+    def register_selected_devices(self):
+        """Register globally enabled devices before per-user managers initialize."""
+        for ext in self._services.values():
+            if self.extension_enabled(ext.id):
+                self.register_devices_from_ext(ext)
 
     @classmethod
     def register_blueprint_for_ext(cls, clazz, ext):
@@ -183,6 +219,11 @@ class ExtensionManager:
                     app.register_blueprint(
                         bp, url_prefix=f"{ext_prefix}/{clazz.id}{bp_postfix}"
                     )
+                # Blueprint names, not URL prefixes, identify extension endpoints.
+                # In particular isolated-client extensions use another prefix.
+                app.extensions.setdefault("specter_extension_blueprints", {})[
+                    bp.name
+                ] = clazz.id
                 logger.info(f"  Mounted {bp} to {ext_prefix}/{clazz.id}{bp_postfix}")
             except AssertionError as e:
                 if str(e).startswith("A name collision"):
@@ -195,19 +236,20 @@ class ExtensionManager:
                     """
                     )
 
-    @classmethod
-    def register_devices_from_ext(cls, ext):
-        """extract the devices from the extension and appends all found one to
-        cryptoadvance.specter.devices
-        """
-        classes = cls.extract_thing_classes_from_extension("devices", Device, ext)
+    def register_devices_from_ext(self, ext):
+        """Register only devices belonging to a currently enabled discovery entry."""
+        if self._services.get(ext.id) is not ext or not self.extension_enabled(ext.id):
+            return
+        classes = self.extract_thing_classes_from_extension("devices", Device, ext)
         if not classes:
             return
         from cryptoadvance.specter.devices import __all__ as all_devices
 
         for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+            if device_class not in all_devices:
+                device_class.required_extension_id = ext.id
+                all_devices.append(device_class)
+                logger.debug(f"  Loaded Device {device_class}")
 
     @classmethod
     def register_callbacks_from_ext(cls, ext):
@@ -241,7 +283,7 @@ class ExtensionManager:
         for module in thing_modules:
             try:
                 classes.extend(
-                    get_classlist_of_type_clazz_from_modulelist(Device, [module])
+                    get_classlist_of_type_clazz_from_modulelist(thing_class, [module])
                 )
             except ModuleNotFoundError:
                 raise SpecterError(
@@ -257,11 +299,7 @@ class ExtensionManager:
                     But that module doesn't contain any devices.
             """
             )
-        from cryptoadvance.specter.devices import __all__ as all_devices
-
-        for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+        return classes
 
     @classmethod
     def configure_service_for_module(cls, clazz):
@@ -358,14 +396,16 @@ class ExtensionManager:
         )
         return encrypted_data != {}
 
+    def extension_enabled(self, extension_id):
+        module = self._extension_modules.get(extension_id)
+        return self.specter.extension_enabled(module, extension_id)
+
     def set_active_services(self, service_names_active):
         logger.debug(f"Setting these services active: {service_names_active}")
         self.specter.update_services(service_names_active)
-        for _, ext in self.services.items():
-            logger.debug(
-                f"Setting service '{ext.id}' active to {ext.id in service_names_active}"
-            )
-            ext.active = ext.id in service_names_active
+        for extension_id, ext in self.services.items():
+            ext.active = self.extension_enabled(extension_id)
+        self.register_selected_devices()
 
     def get_service(self, plugin_id: str) -> Extension:
         """get an extension-instance by ID. Raises an ExtensionException if it doesn't find it."""

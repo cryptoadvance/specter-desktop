@@ -50,10 +50,6 @@
             </select>
             <label for="server-list" class="floating-label">Public Server</label>
         </div>
-        <select name="show_menu" hidden>
-            <option value="yes">Yes</option>
-            <option value="no" selected>No</option>
-        </select>
         <div class="lg:flex gap-2 mt-10 justify-end pt-8">
             {% if node_is_available %}
                 <button type="submit" class="button" name="action" value="delete">{{ _("Delete") }}</button>

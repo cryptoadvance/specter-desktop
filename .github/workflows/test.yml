@@ -284,7 +284,13 @@ jobs:
           pip3 install -e .
           python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug  2> specter.log &
           sleep 15
-          cat specter.log | grep "Found CicdtestService" # Discovery failed
-          cat specter.log | grep "Extension CicdtestService activated (alpha)"
+          grep -q "Found CicdtestService" specter.log # CWD discovery still works.
+          # A CWD-only module has no trusted configured origin. It must not be
+          # constructed or have its operational blueprint mounted.
+          grep -q "Unclassified extension cicdtest" specter.log
+          ! grep -q "Extension CicdtestService loaded (alpha)" specter.log
           sudo apt-get update && sudo apt-get -y install curl
-          curl http://127.0.0.1:25441/svc/cicdtest/ | grep "CicdtestService 4thewin."
+          # Unknown identity: route is absent, not merely login-gated.
+          status=$(curl -sS -D response.headers -o response.body -w '%{http_code}' http://127.0.0.1:25441/svc/cicdtest/)
+          test "$status" = "404"
+          ! grep -q "CicdtestService 4thewin." response.body

@@ -74,7 +74,7 @@ class PluginChooserDefaultsTest(unittest.TestCase):
             self.assertRegex(
                 page,
                 re.compile(
-                    r'<img src="/static/img/ghost.png"[^>]*>\s*<div class="">\s*'
+                    r'<img src="/static/img/ghost.png"[^>]*>\s*'
                     r'<div class="plugin_name text-lg">' + status + r" without icon",
                     re.DOTALL,
                 ),

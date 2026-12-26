@@ -23,8 +23,20 @@ logger = logging.getLogger(__name__)
 class CallbackExecutor:
     """encapsulating the complexities of the extension callbacks"""
 
-    def __init__(self, extensions):
+    def __init__(self, extensions, enforce_opt_in=False, extension_enabled=None):
         self._extensions = extensions
+        self.enforce_opt_in = enforce_opt_in
+        self.extension_enabled = extension_enabled
+
+    def callback_allowed(self, ext, callback):
+        """The instance-wide policy applies to every callback, including jobs.
+
+        Callback ordering and middleware behavior are handled by the executor;
+        internal status never reserves a callback name from external add-ons.
+        """
+        return not self.enforce_opt_in or (
+            self.extension_enabled or app.specter.service_manager.extension_enabled
+        )(ext.id)
 
     def execute_ext_callbacks(self, callback, *args, **kwargs):
         """will execute the callback function for each extension which has defined that method
@@ -36,6 +48,8 @@ class CallbackExecutor:
         # logger.debug(f"Executing callback {callback_id}")
         return_values = {}
         for ext in self.services_sorted:
+            if not self.callback_allowed(ext, callback):
+                continue
             if hasattr(ext, f"callback_{callback.id}"):
                 if callback.debug:
                     logger.debug(

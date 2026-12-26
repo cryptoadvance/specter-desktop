@@ -14,3 +14,26 @@
 </div>
 
 {%- endmacro %}
+
+{% macro selectable_plugin_card(plugin, selected_services, can_select, internal_services) -%}
+<div class="bg-dark-800 border-2 border-dark-700 rounded-xl p-4">
+    <img src="{{ url_for(plugin.id + '_endpoint.static', filename=plugin.icon) if plugin.icon else url_for('static', filename='img/ghost.png') }}" class="w-12 h-12" alt="">
+    <div class="plugin_name text-lg">{{ plugin.name }}</div>
+    <div class="plugin_description text-sm">{{ plugin.desc }}</div>
+    {% if plugin.id in internal_services %}
+        <p>{{ _("Core service") }}</p>
+    {% else %}
+        {% if plugin.id in selected_services %}
+            <p>{{ _("Enabled for this instance; some changes may require a manual restart.") }}</p>
+        {% else %}
+            <p>{{ _("Disabled for this instance") }}</p>
+        {% endif %}
+        {% if can_select %}
+        <form method="POST" action="{{ url_for('services_endpoint.select_service', service_id=plugin.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn" type="submit" name="action" value="{{ 'disable' if plugin.id in selected_services else 'enable' }}">{{ _("Disable") if plugin.id in selected_services else _("Enable") }}</button>
+        </form>
+        {% endif %}
+    {% endif %}
+</div>
+{%- endmacro %}
