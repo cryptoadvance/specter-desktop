@@ -167,7 +167,9 @@ class LTxItem(WalletAwareTxItem):
 
     @property
     def ismine(self):
-        return None
+        # The list only holds transactions of this wallet, and
+        # TxList.get_transactions() drops everything which isn't "mine"
+        return True
 
     def __dict__(self):
         return {

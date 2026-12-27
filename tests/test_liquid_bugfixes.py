@@ -3,10 +3,13 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from embit.liquid.descriptor import LDescriptor
 from embit.liquid.pset import LOutputScope, PSET
+from embit.liquid.transaction import LTransaction, LTransactionInput, LTransactionOutput
 from embit.script import Script
 
 from cryptoadvance.specter.liquid.rpc import LiquidRPC
+from cryptoadvance.specter.liquid.txlist import LTxList
 from cryptoadvance.specter.liquid.wallet import LWallet
 from cryptoadvance.specter.rpc import BitcoinRPC
 
@@ -71,3 +74,19 @@ def test_liquid_change_address_checks_unconfirmed_funds(
         wallet.getnewaddress.assert_called_once_with(change=True)
     else:
         wallet.getnewaddress.assert_not_called()
+
+
+def test_liquid_transactions_are_not_filtered_out(tmp_path):
+    """check_utxo() looks up every utxo in get_transactions(), see #2706"""
+    key = "02" + "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    parent = Mock(descriptor=LDescriptor.from_string(f"wpkh({key})"), chain="elreg")
+    tx = LTransaction(
+        vin=[LTransactionInput(b"\x01" * 32, 0)],
+        vout=[LTransactionOutput(b"\x02" * 32, 1000, Script(b"\x51"))],
+    )
+    txid = tx.txid().hex()
+    txlist = LTxList(str(tmp_path / "txs.csv"), parent, Mock())
+    txlist.add({txid: {"hex": str(tx), "time": 1, "blockheight": 1}})
+
+    transactions = txlist.get_transactions(current_blockheight=1)
+    assert [tx["txid"] for tx in transactions] == [txid]
