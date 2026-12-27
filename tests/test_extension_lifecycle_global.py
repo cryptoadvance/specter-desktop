@@ -31,6 +31,16 @@ def test_disabled_configured_addon_is_catalog_only(monkeypatch, tmp_path):
 
     app = Flask(__name__)
     app.config.update(EXTENSION_LIST=[Addon.__module__])
+    monkeypatch.setattr(
+        MODULE + ".read_card",
+        lambda module: SimpleNamespace(
+            id=Addon.id,
+            name=Addon.name,
+            icon=None,
+            devstatus=Addon.devstatus,
+            catalog_only=True,
+        ),
+    )
     selected = set()
     specter = SimpleNamespace(
         data_folder=str(tmp_path),
@@ -73,6 +83,10 @@ def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
 
     app = Flask(__name__)
     app.config.update(EXTENSION_LIST=[Enabled.__module__], SERVICES_LOAD_FROM_CWD=True)
+    monkeypatch.setattr(
+        MODULE + ".read_card",
+        lambda module: SimpleNamespace(id=Enabled.id, devstatus=Enabled.devstatus),
+    )
     specter = SimpleNamespace(
         data_folder=str(tmp_path),
         ext={},

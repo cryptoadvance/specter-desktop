@@ -6,7 +6,7 @@ from inspect import isclass
 from pathlib import Path
 from pkgutil import iter_modules
 import sys
-from types import SimpleNamespace
+
 from typing import Dict, List
 
 from cryptoadvance.specter.config import ProductionConfig
@@ -23,7 +23,8 @@ from flask.blueprints import Blueprint
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
 
-from ...services.inventory import classify_extension
+from ...services.catalog import read_card
+from ...services.inventory import INTERNAL, classify_extension
 from ...services.service import Extension, ServiceOptionality
 from ...services import callbacks, ExtensionException
 from ...util.reflection import (
@@ -57,10 +58,32 @@ class ExtensionManager:
         logger.debug(f"EXTENSION_LIST = {app.config.get('EXTENSION_LIST')}")
         class_list = []
         configured = {}
-        for module in app.config.get("EXTENSION_LIST", []):
+        self._extension_modules = {}
+        self._catalog_only = {}
+        compare_map = {"alpha": 1, "beta": 2, "prod": 3}
+        declared = {}
+        for module in dict.fromkeys(app.config.get("EXTENSION_LIST", [])):
+            if module not in INTERNAL:
+                card = read_card(module)
+                if not card or classify_extension(module, card.id) != "non-internal":
+                    logger.warning(
+                        "No safe catalog declaration for %s; skipping", module
+                    )
+                    continue
+                if card.id in declared:
+                    raise ExtensionException(f"Duplicate extension ID: {card.id}")
+                declared[card.id] = module
+                if compare_map[self.devstatus_threshold] > compare_map[card.devstatus]:
+                    continue
+                if not specter.extension_enabled(module, card.id):
+                    self._extension_modules[card.id] = module
+                    self._catalog_only[card.id] = card
+                    continue
             for clazz in get_classlist_of_type_clazz_from_modulelist(
                 Extension, [module], skip_missing=True
             ):
+                if module not in INTERNAL and declared.get(clazz.id) != module:
+                    raise ExtensionException(f"Catalog identity mismatch: {module}")
                 class_list.append(clazz)
                 # Reflection accepts prefix matches. Only bind exact origins.
                 if clazz.__module__ == module:
@@ -77,10 +100,8 @@ class ExtensionManager:
         logger.info("----> starting service loading")
         # Validate before constructing anything or registering blueprints.
         discovered = {}
-        self._extension_modules = {}
-        self._catalog_only = {}
         for clazz in dict.fromkeys(class_list):
-            if clazz.id in discovered:
+            if clazz.id in discovered or clazz.id in self._catalog_only:
                 raise ExtensionException(f"Duplicate extension ID: {clazz.id}")
             discovered[clazz.id] = clazz
             module = configured.get(clazz)
@@ -97,21 +118,10 @@ class ExtensionManager:
             # In particular, never construct them or import their controllers.
             if classify_extension(configured.get(clazz), clazz.id) == "unknown":
                 continue
-            compare_map = {"alpha": 1, "beta": 2, "prod": 3}
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
                 self._extension_modules[clazz.id] = configured[clazz]
                 if not self.extension_enabled(clazz.id):
-                    # Reflection still imports service modules. Don't run config,
-                    # constructors or controllers just to render a chooser card.
-                    self._catalog_only[clazz.id] = SimpleNamespace(
-                        id=clazz.id,
-                        name=getattr(clazz, "name", clazz.id),
-                        desc=getattr(clazz, "desc", ""),
-                        devstatus=clazz.devstatus,
-                        sort_priority=getattr(clazz, "sort_priority", 0),
-                        icon=None,  # No blueprint/static endpoint until restart.
-                        catalog_only=True,
-                    )
+                    # Selection changed while importing; never start the runtime.
                     continue
                 logger.info(
                     f"Loading Extension {clazz.__name__} from {clazz.__module__}"

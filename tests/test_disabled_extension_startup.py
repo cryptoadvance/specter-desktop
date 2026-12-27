@@ -74,7 +74,15 @@ def probe():
     )
 
     def audit(event, args):
-        if event == "open":
+        if event == "exec":
+            # Detect even a pure in-memory module-level side effect.
+            filename = Path(args[0].co_filename)
+            if filename.stem in {
+                "service",
+                "__init__",
+            } and filename.parent.name in expected - {"electrum"}:
+                reject(("disabled module executed", str(filename)))
+        elif event == "open":
             path, _, flags = args
             if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
                 reject((event, path))
@@ -104,6 +112,7 @@ def probe():
         assert set(manager.services) == set(app.specter.ext) == {"electrum"}
         for module in modules:
             if module.split(".")[-2] != "electrum":
+                assert module not in sys.modules
                 assert module.rsplit(".", 1)[0] + ".controller" not in sys.modules
         assert {k for k, ext in manager.services.items() if ext.active} == {"electrum"}
         assert not events, events
