@@ -15,6 +15,47 @@ MODULE = "cryptoadvance.specter.managers.service_manager.service_manager"
 TEMPLATES = Path(__file__).resolve().parents[1] / "src/cryptoadvance/specter/templates"
 
 
+def test_disabled_configured_addon_is_catalog_only(monkeypatch, tmp_path):
+    marker = tmp_path / "constructed"
+
+    class Addon(Extension):
+        __module__ = "acme.addon.service"
+        id = "addon"
+        name = "Catalog fixture"
+        devstatus = "prod"
+        icon = "addon.svg"
+
+        def __init__(self, active, specter):
+            marker.write_text(str(active))
+            super().__init__(active=active, specter=specter)
+
+    app = Flask(__name__)
+    app.config.update(EXTENSION_LIST=[Addon.__module__])
+    selected = set()
+    specter = SimpleNamespace(
+        data_folder=str(tmp_path),
+        extension_enabled=lambda module, name: name in selected,
+    )
+    monkeypatch.setattr(
+        MODULE + ".get_classlist_of_type_clazz_from_modulelist",
+        lambda *args, **kwargs: [Addon],
+    )
+    configure, register = Mock(), Mock()
+    monkeypatch.setattr(ExtensionManager, "configure_service_for_module", configure)
+    monkeypatch.setattr(ExtensionManager, "register_blueprint_for_ext", register)
+    with app.app_context():
+        manager = ExtensionManager(specter, "alpha")
+        assert (marker.exists(), register.call_count) == (False, 0)
+        configure.assert_not_called()
+        assert not manager.services and not specter.ext
+        (card,) = manager.catalog_sorted
+        assert card.name == Addon.name and card.icon is None
+        selected.add(Addon.id)
+        restarted = ExtensionManager(specter, "alpha")
+        assert marker.read_text() == "True"
+        register.assert_called_once_with(Addon, restarted.services[Addon.id])
+
+
 def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
     class Unknown(Extension):
         __module__ = "unconfigured.addon.service"

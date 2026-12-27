@@ -100,7 +100,11 @@ def probe():
         BaseScheduler.add_job = lambda *a, **kw: reject("scheduled job")
         sys.addaudithook(audit)
         manager = ExtensionManager(app.specter, "alpha")
-        assert set(manager.services) == expected
+        assert {card.id for card in manager.catalog_sorted} == expected
+        assert set(manager.services) == set(app.specter.ext) == {"electrum"}
+        for module in modules:
+            if module.split(".")[-2] != "electrum":
+                assert module.rsplit(".", 1)[0] + ".controller" not in sys.modules
         assert {k for k, ext in manager.services.items() if ext.active} == {"electrum"}
         assert not events, events
 

@@ -197,7 +197,7 @@
         <h3 class="mt-8 mb-3">Plugins in Production</h3>
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
-                {% if plugin.__class__.devstatus == "prod" %}
+                {% if plugin.devstatus == "prod" %}
                     {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}
@@ -206,7 +206,7 @@
         <h3 class="mt-8 mb-3">Plugins in Beta</h3>
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
-                {% if plugin.__class__.devstatus == "beta" %}
+                {% if plugin.devstatus == "beta" %}
                     {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}
@@ -216,7 +216,7 @@
         <h3 class="mt-8 mb-3">Plugins in Alpha</h3>
         <div class="grid grid-cols-2 gap-3">
             {% for plugin in services %}
-                {% if plugin.__class__.devstatus == "alpha" %}
+                {% if plugin.devstatus == "alpha" %}
                     {{ selectable_plugin_card(plugin, selected_services, can_select, internal_services) }}
                 {% endif %}
             {% endfor %}

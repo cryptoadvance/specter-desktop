@@ -208,6 +208,9 @@ def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
 
         assert active() == {"electrum"}
         manager.set_active_services(["faucet", "stacktrack"])
+        assert active() == {"electrum"}
+        assert {card.id for card in manager.catalog_sorted} == {"electrum", "faucet"}
+        manager = ExtensionManager(manager.specter, "alpha")
         assert active() == {"electrum", "faucet"}
         manager.set_active_services([])
         assert active() == {"electrum"}

@@ -6,6 +6,7 @@ from inspect import isclass
 from pathlib import Path
 from pkgutil import iter_modules
 import sys
+from types import SimpleNamespace
 from typing import Dict, List
 
 from cryptoadvance.specter.config import ProductionConfig
@@ -77,6 +78,7 @@ class ExtensionManager:
         # Validate before constructing anything or registering blueprints.
         discovered = {}
         self._extension_modules = {}
+        self._catalog_only = {}
         for clazz in dict.fromkeys(class_list):
             if clazz.id in discovered:
                 raise ExtensionException(f"Duplicate extension ID: {clazz.id}")
@@ -97,15 +99,27 @@ class ExtensionManager:
                 continue
             compare_map = {"alpha": 1, "beta": 2, "prod": 3}
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
+                self._extension_modules[clazz.id] = configured[clazz]
+                if not self.extension_enabled(clazz.id):
+                    # Reflection still imports service modules. Don't run config,
+                    # constructors or controllers just to render a chooser card.
+                    self._catalog_only[clazz.id] = SimpleNamespace(
+                        id=clazz.id,
+                        name=getattr(clazz, "name", clazz.id),
+                        desc=getattr(clazz, "desc", ""),
+                        devstatus=clazz.devstatus,
+                        sort_priority=getattr(clazz, "sort_priority", 0),
+                        icon=None,  # No blueprint/static endpoint until restart.
+                        catalog_only=True,
+                    )
+                    continue
                 logger.info(
                     f"Loading Extension {clazz.__name__} from {clazz.__module__}"
                 )
                 # First configure the service
                 self.configure_service_for_module(clazz)
-                # Now activate it
-                self._extension_modules[clazz.id] = configured.get(clazz)
                 self._services[clazz.id] = clazz(
-                    active=self.extension_enabled(clazz.id),
+                    active=True,
                     specter=self.specter,
                 )
                 self.specter.ext[clazz.id] = self._services[clazz.id]
@@ -368,6 +382,13 @@ class ExtensionManager:
     @property
     def services(self) -> Dict[str, Extension]:
         return self._services or {}
+
+    @property
+    def catalog_sorted(self):
+        return sorted(
+            [*self._services.values(), *self._catalog_only.values()],
+            key=lambda entry: getattr(entry, "sort_priority", 0),
+        )
 
     @property
     def services_sorted(self):

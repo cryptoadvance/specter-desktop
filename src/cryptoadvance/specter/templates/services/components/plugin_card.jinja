@@ -23,7 +23,9 @@
     {% if plugin.id in internal_services %}
         <p>{{ _("Core service") }}</p>
     {% else %}
-        {% if plugin.id in selected_services %}
+        {% if plugin.id in selected_services and plugin.catalog_only %}
+            <p>{{ _("Activation pending. Restart Specter manually to load this extension.") }}</p>
+        {% elif plugin.id in selected_services %}
             <p>{{ _("Enabled for this instance; some changes may require a manual restart.") }}</p>
         {% else %}
             <p>{{ _("Disabled for this instance") }}</p>

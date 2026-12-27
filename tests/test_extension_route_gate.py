@@ -334,16 +334,10 @@ def test_chooser_post_requires_login_csrf_and_installed_id(app_no_node):
         name = "Chooser test"
         desc = "Installed extension"
 
-        def inject_in_basejinja_head(self):
-            return ""
+        catalog_only = True
 
-        def inject_in_basejinja_body_top(self):
-            return ""
-
-        def inject_in_basejinja_body_bottom(self):
-            return ""
-
-    app.specter.service_manager._services[ListedAddon.id] = ListedAddon()
+    card = ListedAddon()
+    app.specter.service_manager._catalog_only[ListedAddon.id] = card
     app.specter.service_manager._extension_modules[
         ListedAddon.id
     ] = "acme.specterext.chooser.service"
@@ -423,11 +417,13 @@ def test_chooser_post_requires_login_csrf_and_installed_id(app_no_node):
     assert bob.services == []
     with client.session_transaction() as session:
         session["_user_id"] = bob.id
-    assert b"Enabled for this instance" in client.get("/services/choose").data
+    assert b"Activation pending" in client.get("/services/choose").data
+    assert ListedAddon.id not in app.specter.service_manager.services
     assert bob.services == []
     with client.session_transaction() as session:
         session["_user_id"] = alice.id
-    assert b"Enabled for this instance" in client.get("/services/choose").data
+    assert b"Activation pending" in client.get("/services/choose").data
+    assert ListedAddon.id not in app.specter.service_manager.services
     assert (
         client.post(path, data={"csrf_token": token, "action": "disable"}).status_code
         == 302

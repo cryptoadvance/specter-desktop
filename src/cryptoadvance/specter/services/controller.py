@@ -8,7 +8,6 @@ from flask_babel import lazy_gettext as _
 from flask_login import current_user, login_required
 
 from ..server_endpoints import flash
-from ..services import ExtensionException
 from ..services.inventory import admin_selection, classify_extension
 
 logger = logging.getLogger(__name__)
@@ -52,7 +51,7 @@ def choose():
         "services/choose.jinja",
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,
-        services=app.specter.service_manager.services_sorted,
+        services=app.specter.service_manager.catalog_sorted,
         selected_services=admin_selection(app.specter.config),
         can_select=(
             current_user.is_authenticated
@@ -77,9 +76,7 @@ def select_service(service_id):
     if app.config["LOGIN_DISABLED"] or not current_user.is_admin:
         return "Administrator authentication is required", 403
     manager = app.specter.service_manager
-    try:
-        manager.get_service(service_id)
-    except ExtensionException:
+    if service_id not in manager._extension_modules:
         return "Unknown service", 404
     kind = classify_extension(manager._extension_modules.get(service_id), service_id)
     if kind == "internal":
@@ -94,8 +91,7 @@ def select_service(service_id):
     selected = {
         name
         for name in admin_selection(app.specter.config)
-        if name in manager._services
-        and classify_extension(manager._extension_modules.get(name), name)
+        if classify_extension(manager._extension_modules.get(name), name)
         == "non-internal"
     }
     if action == "enable":
