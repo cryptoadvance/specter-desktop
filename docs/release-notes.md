@@ -1,5 +1,12 @@
 # Release Notes
 
+## Unreleased
+
+### Upgrade notes
+
+- With embit 0.8.0, combined receive/change descriptors now display `<0;1>` (BIP-389) instead of `{0,1}`. Existing wallets need no conversion. #2774
+- Specter now rejects PSBTs with malformed Taproot script-path signature keys (`0x14`) before merging signatures. #2774
+
 ## v2.5.0 December 10, 2026
 
 This release moves Specter onto Flask 3, updates the desktop app to Electron 42, and stops wallets on unsupported chains such as testnet4 from generating wrong addresses.
