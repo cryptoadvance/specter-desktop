@@ -53,8 +53,17 @@ non-internal extension is denied functional routes immediately, but full
 unloading/re-enabling across an existing process requires a manual restart.
 Jobs registered through the supplied `scheduler.add_job` are gated again at
 execution, but a job already executing when disabled can finish. Extensions
-that start their own threads or reach directly into the underlying scheduler
-are trusted in-process code, not sandboxed by this policy. Stored devices from
+cannot register jobs through the facade's `task`, `scheduler` or `modify_job`
+shortcuts; those bypass the `add_job` guard and are unsupported. The admin
+chooser also refuses to disable an extension while **any user's** saved
+devices require it; remove/migrate dependent wallets and devices first.
+Manual config changes or uninstall can still leave saved extension devices
+unavailable, without converting or deleting their JSON. Unknown persisted
+device types are also kept unavailable rather than guessed as `GenericDevice`:
+without a registered class, the loader cannot safely distinguish a legacy
+unknown type from an extension device. Extensions that start their own threads
+or reach directly into the underlying scheduler are trusted in-process code,
+not sandboxed by this policy. Stored devices from
 a disabled extension remain on disk but are unavailable until it is enabled
 and the process restarts; they must never be treated as generic devices.
 Wallets referencing those devices are likewise unavailable while disabled;

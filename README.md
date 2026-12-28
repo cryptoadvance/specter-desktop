@@ -81,7 +81,7 @@ With this method, all you need to do is just download the right file for your op
 But there are a bunch of other option which you can read up in the [installation guide](docs/install_guide.md).
 
 ### Installing Specter from Pip
-* Specter requires Python version 3.9 to 3.10.
+* Specter requires Python version 3.10 to 3.12.
 * Bitcoin Core node should be at least v0.19+, better if it's the latest one from [bitcoincore.org](https://bitcoincore.org/en/download/).
 * HWI support requires `libusb` 
   * Ubuntu/Debian: `sudo apt install libusb-1.0-0-dev libudev-dev python3-dev`

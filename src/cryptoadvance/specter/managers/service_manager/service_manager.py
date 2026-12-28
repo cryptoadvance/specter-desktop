@@ -460,10 +460,49 @@ class ExtensionManager:
 
     def set_active_services(self, service_names_active):
         logger.debug(f"Setting these services active: {service_names_active}")
+        for extension_id in self._services:
+            if (
+                classify_extension(
+                    self._extension_modules.get(extension_id), extension_id
+                )
+                == "non-internal"
+                and self.extension_enabled(extension_id)
+                and extension_id not in service_names_active
+                and self.has_saved_extension_devices(extension_id)
+            ):
+                raise SpecterError(
+                    f"Cannot disable {extension_id}: saved devices use this extension. "
+                    "Back up and remove dependent wallets/devices first."
+                )
         self.specter.update_services(service_names_active)
         for extension_id, ext in self.services.items():
             ext.active = self.extension_enabled(extension_id)
         self.register_selected_devices()
+
+    def has_saved_extension_devices(self, extension_id):
+        """Check every user's persisted devices before accepting a disable.
+
+        A live DeviceManager may not have reloaded a newly written device yet.
+        Use the already-registered class identities without importing add-ons.
+        """
+        from cryptoadvance.specter.devices import __all__ as all_devices
+        from cryptoadvance.specter.helpers import load_jsons
+
+        device_types = {
+            clazz.device_type
+            for clazz in all_devices
+            if getattr(clazz, "required_extension_id", None) == extension_id
+        }
+        if not device_types:
+            return False
+        if not hasattr(self.specter, "user_manager"):
+            # Service-manager-only tests use a specter stub without user data.
+            return False
+        for user in self.specter.user_manager.users:
+            saved = load_jsons(user.device_manager.data_folder, key="name")
+            if any(device.get("type") in device_types for device in saved.values()):
+                return True
+        return False
 
     def get_service(self, plugin_id: str) -> Extension:
         """get an extension-instance by ID. Raises an ExtensionException if it doesn't find it."""

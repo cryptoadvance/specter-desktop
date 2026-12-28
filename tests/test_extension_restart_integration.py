@@ -85,6 +85,9 @@ def probe(data, phase):
     from cryptoadvance.specter.services import callbacks
     from cryptoadvance.specter.specter import Specter
     from cryptoadvance.specter.specter_error import SpecterError
+    from cryptoadvance.specter.managers.service_manager.callback_executor import (
+        ExtensionScheduler,
+    )
 
     class IntegrationConfig(TestConfig):
         EXTENSION_LIST = [MODULE]
@@ -93,6 +96,19 @@ def probe(data, phase):
         SKIP_HWI_INITIALISATION_AT_STARTUP = True
 
     app = create_app(config=IntegrationConfig)
+
+    class SchedulerSurface:
+        task = object()
+        scheduler = object()
+        modify_job = object()
+
+    guarded = ExtensionScheduler(SchedulerSurface(), lambda: True)
+    for unsupported in ("task", "scheduler", "modify_job"):
+        try:
+            getattr(guarded, unsupported)
+            assert False, f"{unsupported} unexpectedly bypassed add_job"
+        except AttributeError:
+            pass
     # Use production registration (the TESTING controller-reload workaround can
     # silently swallow a duplicate-route assertion before recording the gate).
     app.config.update(TESTING=False, WTF_CSRF_ENABLED=False, LOGIN_DISABLED=False)
@@ -231,10 +247,17 @@ def probe(data, phase):
             admin_response = client.post(
                 "/services/choose/addon/selection", data={"action": "disable"}
             )
-            assert admin_response.status_code == 302, (
+            assert admin_response.status_code == 409, (
                 admin_response.status_code,
                 admin_response.data[:300],
             )
+            assert b"saved devices" in admin_response.data
+            assert instance.config["services"] == ["addon"]
+            assert device_file.exists()
+            # A manual config change/uninstall is still possible outside the
+            # chooser. The remaining phases verify that this exceptional path
+            # fails closed without converting or deleting stored device data.
+            instance.update_services([])
             assert instance.config["services"] == []
             assert restart_pending(manager) == ["Restart probe"]
             assert "addon" in manager.services
@@ -294,6 +317,23 @@ def probe(data, phase):
             assert bob.device_manager.devices_names == []
             assert device_file.exists()
             assert client.get(path).status_code == 302
+            alice.device_manager.remove_device(
+                alice.device_manager.get_by_alias("private")
+            )
+            assert not device_file.exists()
+            assert (
+                client.post(
+                    "/auth/login", data={"username": "admin", "password": "admin"}
+                ).status_code
+                == 302
+            )
+            assert (
+                client.post(
+                    "/services/choose/addon/selection", data={"action": "disable"}
+                ).status_code
+                == 302
+            )
+            assert instance.config["services"] == []
 
 
 if __name__ == "__main__":

@@ -91,6 +91,7 @@ def test_addon_wallet_files_survive_device_disable_and_restore(
         ),
     )
     device_manager = user.device_manager
+    unrelated = device_manager.add_device("unrelated", source.device_type, [key])
     device = device_manager.add_device("addon key", AddonDevice.device_type, [key])
     wallet = user.wallet_manager.create_wallet(
         "pr2794_recovery_wallet", 1, "wpkh", [key], [device]
@@ -106,6 +107,8 @@ def test_addon_wallet_files_survive_device_disable_and_restore(
     assert device_manager.get_by_alias(device.alias) is None
     with pytest.raises(SpecterError, match="unavailable or disabled"):
         _ = wallet.devices
+    # Listing an ordinary device must not touch the disabled wallet's signer.
+    assert unrelated.wallets(user.wallet_manager) == []
     # Simulate the cold-start reconstruction of the user wallet manager while
     # the add-on is unavailable. Core can retain the wallet; Specter refuses
     # to operate without its concrete device and records the failed load.

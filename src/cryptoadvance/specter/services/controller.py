@@ -10,6 +10,7 @@ from flask_login import current_user, login_required
 from ..server_endpoints import flash
 from ..services.catalog import repo_link
 from ..services.inventory import admin_selection, classify_extension
+from ..specter_error import SpecterError
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +175,10 @@ def select_service(service_id):
         selected.add(service_id)
     else:
         selected.discard(service_id)
-    manager.set_active_services(sorted(selected))
+    try:
+        manager.set_active_services(sorted(selected))
+    except SpecterError as error:
+        return str(error), 409
     return redirect(url_for("services_endpoint.choose"))
 
 

@@ -35,6 +35,10 @@ class ExtensionScheduler:
         self._enabled = enabled
 
     def __getattr__(self, name):
+        if name in {"task", "scheduler", "modify_job"}:
+            raise AttributeError(
+                f"ExtensionScheduler.{name} is unsupported; register guarded jobs with add_job"
+            )
         return getattr(self._scheduler, name)
 
     def add_job(self, id, func, **kwargs):

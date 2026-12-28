@@ -5,6 +5,7 @@ from cryptoadvance.specter.util.reflection import get_subclasses_for_clazz
 from .key import Key
 from typing import List
 from .persistence import read_json_file, write_json_file
+from .specter_error import SpecterError
 import logging
 from .helpers import is_testnet, is_liquid
 from embit import ec
@@ -136,8 +137,13 @@ class Device:
             return []
         wallets = []
         for wallet in wallet_manager.wallets.values():
-            if self in wallet.devices:
-                wallets.append(wallet)
+            try:
+                if self in wallet.devices:
+                    wallets.append(wallet)
+            except SpecterError:
+                # An unavailable add-on device makes its wallet unusable;
+                # it must not also break unrelated device pages.
+                continue
         return wallets
 
     def set_type(self, device_type):
