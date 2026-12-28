@@ -194,9 +194,13 @@
     {% endif %}
 
     {% if restart_pending %}
-        <div class="yellow_warn_box" data-cy="plugins-restart-pending">
-            <p><b>{{ _("Restart required") }}</b></p>
-            <p>{{ _("Restart Specter to apply your plugin changes:") }} {{ restart_pending | join(", ") }}</p>
+        {# yellow_warn_box is Specter's warning style; widened and enlarged so it can't be missed. #}
+        <div class="yellow_warn_box" data-cy="plugins-restart-pending" style="max-width: none; margin: 1.5em 0 2em; padding: 1.25em 1.5em; display: flex; align-items: center; gap: 1.25em; text-align: left;">
+            <span style="font-size: 2.5em; line-height: 1;" aria-hidden="true">&#9888;&#65039;</span>
+            <div>
+                <p style="font-size: 1.5em; font-weight: bold; margin: 0 0 0.25em;">{{ _("Restart required") }}</p>
+                <p style="font-size: 1.15em; margin: 0;">{{ _("Restart Specter to apply your plugin changes:") }} <b>{{ restart_pending | join(", ") }}</b></p>
+            </div>
         </div>
     {% endif %}
 
