@@ -62,6 +62,7 @@ class User(UserMixin):
         encrypted_user_secret=None,
         is_admin=False,
         services=[],
+        hidden_services=None,
     ):
         self.id = id
         self.username = username
@@ -77,6 +78,8 @@ class User(UserMixin):
         self._device_manager = None
         self.manager = None
         self._services = services
+        # Explicit per-user "hide from menu"; overrides the plugin's default.
+        self._hidden_services = list(hidden_services or [])
 
         # Iterations will need to be increased over time to keep ahead of CPU advances.
         self.encryption_iterations = 390000
@@ -85,6 +88,28 @@ class User(UserMixin):
     @classmethod
     def from_json(cls, user_dict, specter):
         try:
+            hidden_services = user_dict.get("hidden_services", [])
+            if "hidden_services" not in user_dict:
+                # Before menu visibility was stored separately, an opt-out
+                # service absent from `services` was hidden by this user.
+                # Preserve that choice for loaded and disabled catalog extensions.
+                manager = getattr(specter, "service_manager", None)
+                # Some callers deserialize users before manager initialization;
+                # don't treat a placeholder (including test mocks) as a catalog.
+                loaded = getattr(manager, "services", None)
+                if isinstance(loaded, dict):
+                    from .services.service import ServiceOptionality
+
+                    catalog = getattr(manager, "_catalog_only", {})
+                    extensions = list(loaded.values()) + list(
+                        catalog.values() if isinstance(catalog, dict) else []
+                    )
+                    hidden_services = [
+                        ext.id
+                        for ext in extensions
+                        if ext.optionality == ServiceOptionality.opt_out
+                        and ext.id not in user_dict.get("services", [])
+                    ]
             user_args = {
                 "id": user_dict["id"],
                 "username": user_dict["username"],
@@ -96,6 +121,7 @@ class User(UserMixin):
                 "specter": specter,
                 "encrypted_user_secret": user_dict.get("encrypted_user_secret", None),
                 "services": user_dict.get("services", []),
+                "hidden_services": hidden_services,
             }
             if not user_dict["is_admin"]:
                 user_args["config"] = user_dict["config"]
@@ -119,6 +145,10 @@ class User(UserMixin):
         if not self._services:
             self._services = []
         return self._services
+
+    @property
+    def hidden_services(self):
+        return self._hidden_services
 
     @property
     def is_user_secret_decrypted(self):
@@ -236,6 +266,7 @@ class User(UserMixin):
             "jwt_tokens": self.jwt_tokens,
             "encrypted_user_secret": self.encrypted_user_secret,
             "services": self.services,
+            "hidden_services": self.hidden_services,
         }
         if not self.is_admin:
             user_dict["config"] = self.config
@@ -299,7 +330,9 @@ class User(UserMixin):
             self.specter.data_folder, f"devices{self.folder_id}"
         )
         if self._device_manager is None:
-            self._device_manager = DeviceManager(devices_folder)
+            self._device_manager = DeviceManager(
+                devices_folder, getattr(self.specter, "service_manager", None)
+            )
         else:
             self._device_manager.update(data_folder=devices_folder)
 
@@ -321,6 +354,8 @@ class User(UserMixin):
         """Add a Service to the User. Only updates what is listed in the sidebar."""
         if service_id not in self._services:
             self._services.append(service_id)
+        if service_id in self._hidden_services:
+            self._hidden_services.remove(service_id)
         if autosave:
             self.save_info()
 
@@ -329,9 +364,14 @@ class User(UserMixin):
         return service_id in self._services
 
     def remove_service(self, service_id: str, autosave: bool = True):
-        """Remove a Service from the User. Only updates what is listed in the sidebar."""
+        """Remove a Service from the User. Only updates what is listed in the sidebar.
+
+        Recorded as an explicit choice so a plugin shown by default stays hidden.
+        """
         if service_id in self.services:
             self.services.remove(service_id)
+        if service_id not in self._hidden_services:
+            self._hidden_services.append(service_id)
         if autosave:
             self.save_info()
 

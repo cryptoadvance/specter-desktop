@@ -63,7 +63,7 @@ Quick start:
    ```
    Specter will be available at http://127.0.0.1:25441/
 
-**Note**: Specter currently supports Python 3.9 and 3.10.
+**Note**: Specter requires Python 3.10 or newer (below 3.13); CI uses Python 3.10.
 
 ## Code Standards
 

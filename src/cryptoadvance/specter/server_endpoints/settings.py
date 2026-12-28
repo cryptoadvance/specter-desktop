@@ -107,11 +107,6 @@ def general():
         unit = request.form["unit"]
         validate_merkleproof_bool = request.form.get("validatemerkleproof") == "on"
         if current_user.is_admin:
-            active_services = []
-            for service_name in services:
-                if request.form.get(f"service_{service_name}"):
-                    active_services.append(service_name)
-
             loglevel = request.form["loglevel"]
 
         if action == "save":
@@ -130,8 +125,6 @@ def general():
             app.specter.update_merkleproof_settings(
                 validate_bool=validate_merkleproof_bool
             )
-            if current_user.is_admin:
-                app.specter.service_manager.set_active_services(active_services)
             app.specter.update_fee_estimator(
                 fee_estimator=fee_estimator,
                 custom_url=fee_estimator_custom_url,

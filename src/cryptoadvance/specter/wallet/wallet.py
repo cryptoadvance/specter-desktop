@@ -223,14 +223,25 @@ class Wallet(AbstractWallet):
 
     @property
     def devices(self) -> List[Device]:
-        return [
-            (
-                device
-                if isinstance(device, Device)
-                else self.device_manager.get_by_alias(device)
+        devices = []
+        for device in self._devices:
+            if isinstance(device, Device):
+                if (
+                    self.device_manager.service_manager is not None
+                    and type(device) not in self.device_manager.supported_devices
+                ):
+                    device = None
+            else:
+                device = self.device_manager.get_by_alias(device)
+            devices.append(device)
+        if None in devices:
+            # A disabled add-on device is deliberately absent from the device
+            # manager. Fail closed even for an already-loaded wallet rather
+            # than letting a None device reach signing or display code.
+            raise SpecterError(
+                "A device used by this wallet is unavailable or disabled"
             )
-            for device in self._devices
-        ]
+        return devices
 
     @property
     def chain(self) -> str:

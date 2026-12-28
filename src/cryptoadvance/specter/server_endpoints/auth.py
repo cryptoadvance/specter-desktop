@@ -191,7 +191,8 @@ def register():
                 plaintext_password=password,
                 config=config,
             )
-            app.specter.service_manager.add_required_services_to_users([user])
+            # A new user's extension selection starts empty. Core service
+            # routes do not need a synthetic per-user opt-in entry.
 
             flash(
                 _(

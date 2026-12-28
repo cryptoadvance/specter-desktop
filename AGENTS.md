@@ -7,7 +7,7 @@ Guidelines for AI contributors working on specter-desktop.
 Specter Desktop is a GUI for Bitcoin Core & Electrum optimized for airgapped hardware wallets. It's a Flask web app that manages multisig wallets, coordinates hardware wallet signing via HWI, and handles PSBT-based transaction workflows.
 
 **License:** MIT
-**Stack:** Python 3.9-3.10, Flask, Jinja2 templates, plain JavaScript (no frameworks), JSON file persistence, PyInstaller for desktop builds
+**Stack:** Python 3.10-3.12, Flask, Jinja2 templates, plain JavaScript (no frameworks), JSON file persistence, PyInstaller for desktop builds
 **Status:** Reviving. Last release v2.1.1 (2025-01-03). Release pipeline recently migrated to GitHub Actions. See "Current State" section at the bottom.
 
 ## Architecture (Quick Reference)
@@ -63,7 +63,7 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 # → http://127.0.0.1:25441/
 ```
 
-**Python version:** 3.9 or 3.10 required. 3.11+ will break on some dependencies.
+**Python version:** 3.10-3.12 supported by `pyproject.toml`; test and package with the repository-pinned dependencies.
 
 ## CI/CD
 
