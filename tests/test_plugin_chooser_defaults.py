@@ -75,11 +75,16 @@ class PluginChooserDefaultsTest(unittest.TestCase):
                 page,
                 re.compile(
                     r'<img src="/static/img/ghost.png"[^>]*>\s*'
-                    r'<div class="plugin_name text-lg">' + status + r" without icon",
+                    r'<div class="plugin_name text-lg[^"]*">'
+                    + status
+                    + r" without icon",
                     re.DOTALL,
                 ),
             )
         self.assertIn(("prod_endpoint.static", "logo.png"), filenames)
+        # Loaded extensions link to their page again (regression in #2794).
+        for status in ("prod", "beta", "alpha"):
+            self.assertIn(f'<a href="/{status}_endpoint.index" class="block"', page)
 
 
 if __name__ == "__main__":

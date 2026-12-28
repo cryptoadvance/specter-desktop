@@ -16,26 +16,44 @@
 {%- endmacro %}
 
 {% macro selectable_plugin_card(plugin, selected_services, can_select, internal_services) -%}
-<div class="bg-dark-800 border-2 border-dark-700 rounded-xl p-4">
-    <img src="{{ url_for(plugin.id + '_endpoint.static', filename=plugin.icon) if plugin.icon else url_for('static', filename='img/ghost.png') }}" class="w-12 h-12" alt="">
-    <div class="plugin_name text-lg">{{ plugin.name }}</div>
-    <div class="plugin_description text-sm">{{ plugin.desc }}</div>
-    {% if plugin.id in internal_services %}
-        <p>{{ _("Core service") }}</p>
+{# Only loaded extensions have a blueprint, so only they can link to their page. #}
+{% set page_url = None if plugin.catalog_only else url_for(plugin.id + '_endpoint.index') %}
+{% set enabled = plugin.id in selected_services %}
+<div class="bg-dark-800 border-2 border-dark-700 rounded-xl p-4 flex flex-col justify-between {{ 'hover:border-accent' if page_url }}" data-cy="plugin-card-{{ plugin.id }}">
+    {% if plugin.icon %}
+        {% set icon_url = url_for(plugin.id + '_endpoint.static', filename=plugin.icon) %}
+    {% elif plugin.catalog_icon %}
+        {% set icon_url = url_for('services_endpoint.catalog_icon', service_id=plugin.id) %}
     {% else %}
-        {% if plugin.id in selected_services and plugin.catalog_only %}
-            <p>{{ _("Activation pending. Restart Specter manually to load this extension.") }}</p>
-        {% elif plugin.id in selected_services %}
-            <p>{{ _("Enabled for this instance; some changes may require a manual restart.") }}</p>
+        {% set icon_url = url_for('static', filename='img/ghost.png') %}
+    {% endif %}
+    {% if page_url %}<a href="{{ page_url }}" class="block" data-cy="plugin-link-{{ plugin.id }}">{% else %}<div>{% endif %}
+        <img src="{{ icon_url }}" class="w-12 h-12" alt="">
+        <div class="plugin_name text-lg {{ 'hover:underline' if page_url }}">{{ plugin.name }}</div>
+        <div class="plugin_description text-sm">{{ plugin.desc }}</div>
+    {% if page_url %}</a>{% else %}</div>{% endif %}
+    <div class="mt-3">
+    {% if plugin.id in internal_services %}
+        <p class="text-dark-200 text-sm">{{ _("Core service") }}</p>
+    {% else %}
+        {% if enabled and plugin.catalog_only %}
+            <p class="text-dark-200 text-sm">{{ _("Activation pending. Restart Specter manually to load this extension.") }}</p>
+        {% elif enabled %}
+            <p class="text-dark-200 text-sm">{{ _("Enabled for this instance; some changes may require a manual restart.") }}</p>
         {% else %}
-            <p>{{ _("Disabled for this instance") }}</p>
+            <p class="text-dark-200 text-sm">{{ _("Disabled for this instance") }}</p>
         {% endif %}
         {% if can_select %}
         <form method="POST" action="{{ url_for('services_endpoint.select_service', service_id=plugin.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn" type="submit" name="action" value="{{ 'disable' if plugin.id in selected_services else 'enable' }}">{{ _("Disable") if plugin.id in selected_services else _("Enable") }}</button>
+            {% if enabled %}
+            <button class="button w-full mt-3 mb-0 bg-dark-600 hover:bg-dark-500 text-white" type="submit" name="action" value="disable" data-cy="plugin-disable-{{ plugin.id }}">{{ _("Disable") }}</button>
+            {% else %}
+            <button class="button w-full mt-3 mb-0 bg-accent text-white" type="submit" name="action" value="enable" data-cy="plugin-enable-{{ plugin.id }}">{{ _("Enable") }}</button>
+            {% endif %}
         </form>
         {% endif %}
     {% endif %}
+    </div>
 </div>
 {%- endmacro %}
