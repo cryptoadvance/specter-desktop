@@ -106,3 +106,52 @@ def test_restart_pending_lists_unapplied_selection():
     enabled.add("oldaddon")
     manager._catalog_only.pop("newaddon")
     assert restart_pending(manager) == []
+
+
+def test_github_link_from_metadata():
+    from email.message import Message
+
+    from cryptoadvance.specter.services.catalog import _github_link
+
+    def meta(home=None, *project_urls):
+        msg = Message()
+        if home:
+            msg["Home-page"] = home
+        for url in project_urls:
+            msg["Project-URL"] = url
+        return msg
+
+    expected = (
+        "https://github.com/stepansnigirev/specterext-exfund",
+        "stepansnigirev/specterext-exfund",
+    )
+    assert (
+        _github_link(
+            meta(
+                "https://github.com/stepansnigirev/specterext-exfund",
+                "Bug Tracker, https://github.com/stepansnigirev/specterext-exfund/issues",
+            )
+        )
+        == expected
+    )
+    assert (
+        _github_link(
+            meta(
+                None,
+                "Homepage, https://github.com/stepansnigirev/specterext-exfund.git",
+            )
+        )
+        == expected
+    )
+    assert _github_link(meta("https://example.com/addon")) is None
+    assert _github_link(meta("javascript:alert(1)//github.com/a/b")) is None
+    assert _github_link(meta("http://github.com/a/b")) is None
+    assert _github_link(meta()) is None
+
+
+def test_repo_link_core_and_unknown():
+    from cryptoadvance.specter.services.catalog import SPECTER_REPO, repo_link
+
+    assert repo_link("cryptoadvance.specterext.devhelp.service") == SPECTER_REPO
+    assert repo_link("nonexistent_pkg_xyz.specterext.addon.service") is None
+    assert repo_link(None) is None

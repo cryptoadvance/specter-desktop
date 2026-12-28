@@ -8,6 +8,7 @@ from flask_babel import lazy_gettext as _
 from flask_login import current_user, login_required
 
 from ..server_endpoints import flash
+from ..services.catalog import repo_link
 from ..services.inventory import admin_selection, classify_extension
 
 logger = logging.getLogger(__name__)
@@ -68,8 +69,13 @@ def restart_pending(manager):
 
 @services_endpoint.route("/choose", methods=["GET"])
 def choose():
+    manager = app.specter.service_manager
     return render_template(
         "services/choose.jinja",
+        repo_links={
+            service_id: repo_link(module)
+            for service_id, module in manager._extension_modules.items()
+        },
         restart_pending=restart_pending(app.specter.service_manager),
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,

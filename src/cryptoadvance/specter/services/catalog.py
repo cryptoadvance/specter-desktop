@@ -1,12 +1,62 @@
 """Read literal extension declarations without importing even parent packages."""
 
 import ast
+import importlib.metadata
 import logging
+import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
+from .inventory import INTERNAL
+
 logger = logging.getLogger(__name__)
+
+SPECTER_REPO = (
+    "https://github.com/cryptoadvance/specter-desktop",
+    "cryptoadvance/specter-desktop",
+)
+# Strict, so metadata can't inject other schemes/hosts into the chooser link.
+GITHUB_REPO = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+
+
+def _github_link(metadata):
+    urls = [
+        entry.split(",", 1)[-1].strip()
+        for entry in metadata.get_all("Project-URL") or []
+    ]
+    urls.append(metadata.get("Home-page") or "")
+    for url in urls:
+        match = GITHUB_REPO.match(url)
+        if match:
+            org, repo = match.groups()
+            return f"https://github.com/{org}/{repo}", f"{org}/{repo}"
+    return None
+
+
+@lru_cache(maxsize=None)
+def repo_link(module):
+    """(url, "org/repo") of an extension's GitHub repo, else None.
+
+    Core extensions live in specter-desktop. Others are looked up in the
+    metadata of the installed distribution that ships the module's file;
+    nothing is imported.
+    """
+    if module in INTERNAL:
+        return SPECTER_REPO
+    if not isinstance(module, str) or not module:
+        return None
+    path = Path(*module.split(".")).with_suffix(".py").as_posix()
+    top = module.split(".")[0]
+    for name in importlib.metadata.packages_distributions().get(top, []):
+        dist = importlib.metadata.distribution(name)
+        if any(file.as_posix() == path for file in dist.files or []):
+            return _github_link(dist.metadata)
+    return None
+
 
 # Catalog icons are served by a core route because a disabled extension has no
 # static route. Only these types are read; SVG is served sandboxed (see route).

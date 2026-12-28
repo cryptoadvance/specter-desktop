@@ -19,7 +19,14 @@
 {# Only loaded extensions have a blueprint, so only they can link to their page. #}
 {% set page_url = None if plugin.catalog_only else url_for(plugin.id + '_endpoint.index') %}
 {% set enabled = plugin.id in selected_services %}
-<div class="bg-dark-800 border-2 border-dark-700 rounded-xl p-4 flex flex-col justify-between {{ 'hover:border-accent' if page_url }}" data-cy="plugin-card-{{ plugin.id }}">
+{% set repo = (repo_links or {}).get(plugin.id) %}
+<div class="relative bg-dark-800 border-2 border-dark-700 rounded-xl p-4 flex flex-col justify-between {{ 'hover:border-accent' if page_url }}" data-cy="plugin-card-{{ plugin.id }}">
+    {% if repo %}
+    <a href="{{ repo[0] }}" target="_blank" rel="noopener noreferrer" title="{{ repo[0] }}" class="absolute flex items-center gap-1 text-xs text-dark-200 hover:text-white" style="top: 0.75rem; right: 0.75rem; max-width: 60%;" data-cy="plugin-repo-{{ plugin.id }}">
+        <img src="{{ url_for('static', filename='img/github.svg') }}" class="w-4 h-4" alt="GitHub">
+        <span class="truncate">{{ repo[1] }}</span>
+    </a>
+    {% endif %}
     {% if plugin.icon %}
         {% set icon_url = url_for(plugin.id + '_endpoint.static', filename=plugin.icon) %}
     {% elif plugin.catalog_icon %}
