@@ -245,7 +245,7 @@ function sub_compile {
 # Builder keys for bitcoin-core releases are published at:
 #   https://github.com/bitcoin-core/guix.sigs/tree/main/builder-keys
 # The elements signing key was fetched from:
-#   hkps://keyserver.ubuntu.com  (search 0x2F2A88D7F8D68E87)
+#   hkps://keyserver.ubuntu.com  (search 0x2F656B0610604482)
 # -----------------------------------------------------------------------------
 
 # Pinned release signing keys (fingerprints). The committed SHA256SUMS files
@@ -256,7 +256,7 @@ BITCOIN_RELEASE_KEYS=(
     "152812300785C96444D3334D17565732E08E5E41"  # achow101 / Ava Chow
 )
 ELEMENTS_RELEASE_KEYS=(
-    "8CC974D9CFD034DCEED213B02A57E0A610D7F19C"  # Steven Roose <steven@stevenroose.org>
+    "BD0F3062F87842410B06A0432F656B0610604482"  # Pablo Greco <pgreco@blockstream.com>
 )
 
 # Compute the sha256 of a file in a cross-platform way.
@@ -421,9 +421,13 @@ function sub_binary {
     # todo: Parametrize this
     version=$(calc_pytestinit_nodeimpl_version "$node_impl") || return 2
     echo "    --> install version $version"
-    # remove the v-prefix
-    version=$(echo $version | sed -e 's/v//')
-    if [ $(uname) = "Darwin" ]; then
+    # Elements uses the tag elements-X.Y.Z but ships elements-X.Y.Z-ARCH.
+    local release_tag="$version"
+    version=${version#elements-}
+    version=${version#v}
+    if [[ "$node_impl" == elements && $(uname) == Darwin ]]; then
+        binary_file=elements-${version}-$(uname -m)-apple-darwin.tar.gz
+    elif [ $(uname) = "Darwin" ]; then
         binary_file=${node_impl}-${version}-osx64.tar.gz
     else
         binary_file=${node_impl}-${version}-x86_64-linux-gnu.tar.gz
@@ -448,10 +452,10 @@ function sub_binary {
     else
         echo "    --> cache miss: downloading ${binary_file}"
         if [ "$node_impl" = "elements" ]; then
-            # elements publishes a clearsigned SHA256SUMS.asc only
+            # Elements signs SHA256SUMS.asc inline.
             ( cd "./${node_impl}" && \
-                wget -q "https://github.com/ElementsProject/elements/releases/download/${version}/${binary_file}" && \
-                wget -q "https://github.com/ElementsProject/elements/releases/download/${version}/SHA256SUMS.asc" )
+                wget -q "https://github.com/ElementsProject/elements/releases/download/${release_tag}/${binary_file}" && \
+                wget -q "https://github.com/ElementsProject/elements/releases/download/${release_tag}/SHA256SUMS.asc" )
             gpg_verify_sums "$node_impl" "./${node_impl}/SHA256SUMS.asc" "" \
                 || { echo "ERROR: upstream GPG verification failed for elements SHA256SUMS.asc" >&2; exit 2; }
         fi
