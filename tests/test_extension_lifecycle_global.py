@@ -147,7 +147,7 @@ def test_first_party_settings_do_not_offer_legacy_user_toggle():
             assert 'name="show_menu"' not in path.read_text()
 
 
-def test_sidebar_and_injections_ignore_legacy_user_selection():
+def test_injections_ignore_legacy_user_selection():
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)))
 
     class Addon:
@@ -172,7 +172,6 @@ def test_sidebar_and_injections_ignore_legacy_user_selection():
     specter = SimpleNamespace(service_manager=manager)
     env.globals["url_for"] = lambda endpoint, **kw: "/" + endpoint
     for path, marker in (
-        ("includes/sidebar/components/sidebar_services_list.jinja", "Addon"),
         ("services/inject_in_basejinja_head.jinja", "head-marker"),
         ("services/inject_in_basejinja_body_top.jinja", "top-marker"),
         ("services/inject_in_basejinja_body_bottom.jinja", "bottom-marker"),
@@ -187,3 +186,35 @@ def test_sidebar_and_injections_ignore_legacy_user_selection():
             specter=specter, current_user=SimpleNamespace(services=[addon.id])
         )
         manager.extension_enabled = lambda _id: True
+
+
+def test_sidebar_follows_enablement_and_user_menu_choice():
+    """Sidebar = enabled AND (user's show/hide choice, else plugin default)."""
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES)))
+    env.globals["url_for"] = lambda endpoint, **kw: "/" + endpoint
+
+    class Addon(Extension):
+        id = "addon"
+        name = "Addon"
+        icon = "icon.png"
+
+    addon = Addon.__new__(Addon)
+    manager = ExtensionManager.__new__(ExtensionManager)
+    manager._services = {addon.id: addon}
+    enabled = {addon.id}
+    manager.extension_enabled = lambda ext_id: ext_id in enabled
+    template = env.get_template(
+        "includes/sidebar/components/sidebar_services_list.jinja"
+    )
+
+    def render(**user):
+        return template.render(
+            specter=SimpleNamespace(service_manager=manager),
+            current_user=SimpleNamespace(**user),
+        )
+
+    # opt_in default: hidden until the user shows it
+    assert "Addon" not in render(services=[], hidden_services=[])
+    assert "Addon" in render(services=[addon.id], hidden_services=[])
+    enabled.clear()
+    assert "Addon" not in render(services=[addon.id], hidden_services=[])

@@ -62,6 +62,7 @@ class User(UserMixin):
         encrypted_user_secret=None,
         is_admin=False,
         services=[],
+        hidden_services=None,
     ):
         self.id = id
         self.username = username
@@ -77,6 +78,8 @@ class User(UserMixin):
         self._device_manager = None
         self.manager = None
         self._services = services
+        # Explicit per-user "hide from menu"; overrides the plugin's default.
+        self._hidden_services = list(hidden_services or [])
 
         # Iterations will need to be increased over time to keep ahead of CPU advances.
         self.encryption_iterations = 390000
@@ -96,6 +99,7 @@ class User(UserMixin):
                 "specter": specter,
                 "encrypted_user_secret": user_dict.get("encrypted_user_secret", None),
                 "services": user_dict.get("services", []),
+                "hidden_services": user_dict.get("hidden_services", []),
             }
             if not user_dict["is_admin"]:
                 user_args["config"] = user_dict["config"]
@@ -119,6 +123,10 @@ class User(UserMixin):
         if not self._services:
             self._services = []
         return self._services
+
+    @property
+    def hidden_services(self):
+        return self._hidden_services
 
     @property
     def is_user_secret_decrypted(self):
@@ -236,6 +244,7 @@ class User(UserMixin):
             "jwt_tokens": self.jwt_tokens,
             "encrypted_user_secret": self.encrypted_user_secret,
             "services": self.services,
+            "hidden_services": self.hidden_services,
         }
         if not self.is_admin:
             user_dict["config"] = self.config
@@ -323,6 +332,8 @@ class User(UserMixin):
         """Add a Service to the User. Only updates what is listed in the sidebar."""
         if service_id not in self._services:
             self._services.append(service_id)
+        if service_id in self._hidden_services:
+            self._hidden_services.remove(service_id)
         if autosave:
             self.save_info()
 
@@ -331,9 +342,14 @@ class User(UserMixin):
         return service_id in self._services
 
     def remove_service(self, service_id: str, autosave: bool = True):
-        """Remove a Service from the User. Only updates what is listed in the sidebar."""
+        """Remove a Service from the User. Only updates what is listed in the sidebar.
+
+        Recorded as an explicit choice so a plugin shown by default stays hidden.
+        """
         if service_id in self.services:
             self.services.remove(service_id)
+        if service_id not in self._hidden_services:
+            self._hidden_services.append(service_id)
         if autosave:
             self.save_info()
 

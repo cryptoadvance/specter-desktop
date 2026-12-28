@@ -77,6 +77,16 @@ def choose():
             for service_id, module in manager._extension_modules.items()
         },
         restart_pending=restart_pending(app.specter.service_manager),
+        # Only loaded, enabled plugins can be in the sidebar; map id -> shown.
+        menu_state=(
+            {
+                ext_id: manager.shown_in_menu(current_user, ext)
+                for ext_id, ext in manager.services.items()
+                if manager.extension_enabled(ext_id) and manager.menu_toggleable(ext)
+            }
+            if current_user.is_authenticated
+            else {}
+        ),
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,
         services=app.specter.service_manager.catalog_sorted,
@@ -92,6 +102,26 @@ def choose():
             if classify_extension(module, service_id) == "internal"
         ),
     )
+
+
+@services_endpoint.route("/choose/<service_id>/menu", methods=["POST"])
+@login_required
+def set_menu_visibility(service_id):
+    """Per-user sidebar visibility. CSRF is checked app-wide by Flask-WTF."""
+    manager = app.specter.service_manager
+    ext = manager.services.get(service_id)
+    if (
+        ext is None
+        or not manager.extension_enabled(service_id)
+        or not manager.menu_toggleable(ext)
+    ):
+        return "Service cannot be shown in the menu", 404
+    # The hidden "0" is always sent; the checkbox adds "1" when ticked.
+    if "1" in request.form.getlist("show"):
+        current_user.add_service(service_id)
+    else:
+        current_user.remove_service(service_id)
+    return redirect(url_for("services_endpoint.choose"))
 
 
 @services_endpoint.route("/catalog-icon/<service_id>", methods=["GET"])

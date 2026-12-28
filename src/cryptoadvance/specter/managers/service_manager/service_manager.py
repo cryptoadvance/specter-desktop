@@ -431,6 +431,32 @@ class ExtensionManager:
         module = self._extension_modules.get(extension_id)
         return self.specter.extension_enabled(module, extension_id)
 
+    @staticmethod
+    def menu_toggleable(ext):
+        """Whether a user may show/hide this extension in their sidebar."""
+        return getattr(ext, "visible_in_sidebar", False) and (
+            getattr(ext, "optionality", None) != ServiceOptionality.mandatory
+        )
+
+    def shown_in_menu(self, user, ext):
+        """Sidebar visibility of a loaded extension for this user.
+
+        The user's explicit choice wins; otherwise the extension's optionality
+        is its default (opt_out: shown, opt_in: hidden, mandatory: always).
+        """
+        if ext.id not in self._services or not self.extension_enabled(ext.id):
+            return False
+        if not getattr(ext, "visible_in_sidebar", False):
+            return False
+        optionality = getattr(ext, "optionality", ServiceOptionality.opt_in)
+        if optionality == ServiceOptionality.mandatory:
+            return True
+        if ext.id in (getattr(user, "services", None) or []):
+            return True
+        if ext.id in (getattr(user, "hidden_services", None) or []):
+            return False
+        return optionality == ServiceOptionality.opt_out
+
     def set_active_services(self, service_names_active):
         logger.debug(f"Setting these services active: {service_names_active}")
         self.specter.update_services(service_names_active)
