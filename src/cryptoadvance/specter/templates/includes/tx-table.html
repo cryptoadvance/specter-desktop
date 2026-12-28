@@ -879,6 +879,7 @@
                 let summaryTxCount = 0;
                 let summaryAmount = 0;
                 let summaryPrice = 0;
+                let unknownAmounts = 0;
                 for (let tx of txlist) {
                     let txRow = document.createRange().createContextualFragment(`
                     <tx-row class="txrowitem"
@@ -895,15 +896,25 @@
                     `)
                     this.tbody.append(txRow);
                     summaryTxCount++;
-                    summaryAmount += parseFloat(this.tbody.children[this.tbody.children.length - 1].shadowRoot.querySelector('.amount').innerText.replace(',', ''));
-                    summaryPrice += parseFloat(this.tbody.children[this.tbody.children.length - 1].shadowRoot.querySelector('.amount-price').innerText.replace(`(${this.symbol}`, '').replace(')', '').replace(',', ''));
+                    let amount = parseFloat(this.tbody.children[this.tbody.children.length - 1].shadowRoot.querySelector('.amount').innerText.replace(',', ''));
+                    let amountPrice = parseFloat(this.tbody.children[this.tbody.children.length - 1].shadowRoot.querySelector('.amount-price').innerText.replace(`(${this.symbol}`, '').replace(')', '').replace(',', ''));
+                    // Rows without an amount (e.g. Liquid) don't count as zero
+                    if (isNaN(amount)) {
+                        unknownAmounts++;
+                    } else {
+                        summaryAmount += amount;
+                    }
+                    summaryPrice += amountPrice || 0;
                 }
 
                 if (summaryTxCount > 0 && this.search) {
                     this.summaryTxCount.innerText = `Transactions count: ${summaryTxCount}`;
-                    this.summaryAmount.innerHTML = `Total amount: ${numberWithCommas(summaryAmount.toFixed(8))}`;
+                    this.summaryAmount.innerHTML = unknownAmounts == summaryTxCount ? '' : `Total amount: ${numberWithCommas(summaryAmount.toFixed(8))}`;
                     if (summaryPrice) {
                         this.summaryAmount.innerHTML += ` <span class="note">(${this.symbol}${numberWithCommas(summaryPrice.toFixed(2))})</span>`
+                    }
+                    if (unknownAmounts > 0 && unknownAmounts < summaryTxCount) {
+                        this.summaryAmount.innerHTML += ` <span class="note">(${unknownAmounts} without amount)</span>`
                     }
                     this.summaryRow.classList.remove('hidden');
                 }
