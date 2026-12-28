@@ -224,7 +224,7 @@ Cypress.Commands.add("mine2wallet", (chain) => {
   // Fund it and check the balance
   // Only works if a wallet is selected, use addHotWallet / selectWallet commands before if needed
   cy.get('#btn_transactions').click()
-  cy.get('#fullbalance_amount', { timeout: Cypress.env("broadcast_timeout") }).then(($header) => {
+  cy.get('#fullbalance_amount', { timeout: Cypress.expose("broadcast_timeout") }).then(($header) => {
       const oldBalance = parseFloat($header.text())
       if (chain=="elm" || chain=="elements") {
         cy.task("elm:mine")

@@ -20,7 +20,7 @@ describe('Test sending transactions', () => {
         cy.get('#hot_enter_passphrase__submit').click()
         cy.get('#send_tx_btn').click()
         cy.get('#broadcast_local_btn').click()
-        cy.get('#fullbalance_amount', { timeout: Cypress.env("broadcast_timeout") })
+        cy.get('#fullbalance_amount', { timeout: Cypress.expose("broadcast_timeout") })
         .should(($div) => {
             const n = parseFloat($div.text())
             expect(n).to.be.equals(0)
@@ -259,7 +259,7 @@ describe('Test sending transactions', () => {
         cy.get('#hot_enter_passphrase__submit').click()
         cy.get('#send_tx_btn').click()
         cy.get('#broadcast_local_btn').click()
-        cy.get('#fullbalance_amount', { timeout: Cypress.env("broadcast_timeout") })
+        cy.get('#fullbalance_amount', { timeout: Cypress.expose("broadcast_timeout") })
         .should(($div) => {
             const n = parseFloat($div.text())
             expect(n).to.be.equals(0)
