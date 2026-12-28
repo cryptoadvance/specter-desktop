@@ -20,11 +20,14 @@ def test_extension_restart_lifecycle_and_two_users(tmp_path):
     package.mkdir(parents=True)
     for directory in (root / "restartprobe", package.parent, package):
         (directory / "__init__.py").write_text("")
+    (package / "static").mkdir()
+    (package / "static" / "icon.png").write_bytes(b"not a real icon")
     (package / "service.py").write_text(
         "from cryptoadvance.specter.services.service import Extension\n"
         "class RestartAddon(Extension):\n"
         '    id = "addon"\n'
         '    name = "Restart probe"\n'
+        '    icon = "icon.png"\n'
         '    devstatus = "prod"\n'
         "    has_blueprint = True\n"
         '    blueprint_module = "restartprobe.specterext.addon.controller"\n'
@@ -40,6 +43,10 @@ def test_extension_restart_lifecycle_and_two_users(tmp_path):
     (package / "controller.py").write_text(
         "from .service import RestartAddon\n"
         "from flask_login import login_required\n"
+        '@RestartAddon.blueprint.route("/")\n'
+        "@login_required\n"
+        "def index():\n"
+        '    return "addon index"\n'
         '@RestartAddon.blueprint.route("/probe")\n'
         "@login_required\n"
         "def probe():\n"
@@ -55,7 +62,7 @@ def test_extension_restart_lifecycle_and_two_users(tmp_path):
         HOME=str(tmp_path),
         PYTHONPATH=os.pathsep.join((str(root), str(SOURCE))),
     )
-    for phase in ("disabled", "enabled", "stopped"):
+    for phase in ("disabled", "enabled", "stopped", "restored"):
         result = subprocess.run(
             [sys.executable, "-B", str(Path(__file__).resolve()), str(tmp_path), phase],
             env=env,
@@ -64,7 +71,10 @@ def test_extension_restart_lifecycle_and_two_users(tmp_path):
             text=True,
             timeout=90,
         )
-        assert result.returncode == 0, (phase, result.stderr[-1800:])
+        assert result.returncode == 0, (
+            phase,
+            result.stderr[-1800:],
+        )
 
 
 def probe(data, phase):
@@ -144,7 +154,7 @@ def probe(data, phase):
             addon = manager.services["addon"]
             job = app.apscheduler.get_job("addon_probe")
             assert job is not None
-            assert job.func.__self__ is addon
+            assert job.func.__wrapped__.__self__ is addon
             job.func()  # run a real registered job synchronously, no clock race
             assert addon.jobs == 1
             before_calls = getattr(addon, "calls", 0)
@@ -172,6 +182,28 @@ def probe(data, phase):
             )
             assert Path(device.fullpath) == device_file
             assert bob.device_manager.devices_names == []
+            from flask import url_for
+
+            with app.test_request_context():
+                device_url = url_for(
+                    "devices_endpoint.device", device_alias=device.alias
+                )
+            # The extension route is globally available, but a second real
+            # login must not gain access to Alice's private device alias.
+            client.get("/auth/logout")
+            assert (
+                client.post(
+                    "/auth/login", data={"username": "bob", "password": "password"}
+                ).status_code
+                == 302
+            )
+            bob_device_get = client.get(device_url)
+            assert bob_device_get.status_code == 302, (
+                bob_device_get.status_code,
+                bob_device_get.data[-300:],
+            )
+            assert client.post(device_url, data={"action": "forget"}).status_code == 302
+            assert device_file.exists()
             assert (
                 client.post(
                     "/services/choose/addon/selection", data={"action": "disable"}
@@ -179,8 +211,6 @@ def probe(data, phase):
                 == 403
             )
             # A different authenticated account can access the globally enabled add-on.
-            with client.session_transaction() as session:
-                session["_user_id"] = bob.id
             assert client.get(path).data == b"addon reached"
             assert bob.services == []
             assert (
@@ -202,9 +232,11 @@ def probe(data, phase):
             before_calls = addon.calls
             manager.execute_ext_callbacks(callbacks.flask_before_request)
             assert addon.calls == before_calls
-            # Already-scheduled extension-owned jobs remain until restart; the
-            # manager gates callbacks but cannot revoke a plugin's direct job.
+            # Already-scheduled extension-owned jobs must not perform work
+            # after an administrator disables the extension.
             assert app.apscheduler.get_job("addon_probe") is job
+            job.func()
+            assert addon.jobs == 1
             gated = client.get(path)
             assert gated.status_code == 403, (
                 gated.status_code,
@@ -219,17 +251,40 @@ def probe(data, phase):
             else:
                 raise AssertionError("disabled device creation succeeded")
             alice.device_manager.update()
-            assert alice.device_manager.devices_names == ["private"]
+            assert alice.device_manager.devices_names == []
             assert device_file.exists()
         elif phase == "stopped":
             assert "addon" not in manager.services
             assert "addon" in manager._catalog_only
             assert "restartprobe.specterext.addon.devices" not in sys.modules
-            assert users.get_user("alice").device_manager.devices_names == ["private"]
+            # Do not silently reinterpret an unavailable extension device as
+            # GenericDevice. Preserve its JSON for later reactivation.
+            assert users.get_user("alice").device_manager.devices_names == []
             assert users.get_user("bob").device_manager.devices_names == []
             assert device_file.exists()
             assert client.get(path).status_code == 404
             assert instance.config["services"] == []
+            assert (
+                client.post(
+                    "/auth/login", data={"username": "admin", "password": "admin"}
+                ).status_code
+                == 302
+            )
+            assert (
+                client.post(
+                    "/services/choose/addon/selection", data={"action": "enable"}
+                ).status_code
+                == 302
+            )
+            assert restart_pending(manager) == ["Restart probe"]
+        elif phase == "restored":
+            from restartprobe.specterext.addon.devices import AddonDevice
+
+            alice, bob = users.get_user("alice"), users.get_user("bob")
+            assert type(alice.device_manager.get_by_alias("private")) is AddonDevice
+            assert bob.device_manager.devices_names == []
+            assert device_file.exists()
+            assert client.get(path).status_code == 302
 
 
 if __name__ == "__main__":

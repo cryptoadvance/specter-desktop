@@ -42,13 +42,23 @@ for a different provider without revisiting this upgrade rule.
 
 Missing or malformed lists grant nothing. Internal IDs in legacy lists have
 no opt-in effect; unknown IDs have no effect without a matching discovered
-provider. `User.services` is separate and is not migrated. Routes, callbacks,
-template injection, the sidebar and device choices now read the instance
-policy instead of the legacy per-user selection; existing user wallet/data
-authorization still applies. With login disabled, there is no authenticated
+provider. `User.services` is not used as instance authorization. On first load
+of a legacy user record without `hidden_services`, absent `opt_out` IDs from
+loaded or cataloged extensions are preserved as hidden menu choices. Routes,
+callbacks, template injection, the sidebar and device choices now read the
+instance policy instead of the legacy per-user selection; existing user
+wallet/data authorization still applies. With login disabled, there is no
 admin who can change the selection through the chooser. A disabled
 non-internal extension is denied functional routes immediately, but full
-unloading/re-enabling across an existing process may require a manual
-restart. Discovery still constructs configured non-internal extensions while
-inactive to obtain catalog metadata; constructor/import side effects require
-an individual audit before this draft is merge-ready.
+unloading/re-enabling across an existing process requires a manual restart.
+Jobs registered through the supplied `scheduler.add_job` are gated again at
+execution, but a job already executing when disabled can finish. Extensions
+that start their own threads or reach directly into the underlying scheduler
+are trusted in-process code, not sandboxed by this policy. Stored devices from
+a disabled extension remain on disk but are unavailable until it is enabled
+and the process restarts; they must never be treated as generic devices.
+Configured disabled source modules are read as literal catalog declarations
+without importing them. `SERVICES_LOAD_FROM_CWD=True` is ignored by the instance-policy manager:
+development extensions must have explicit trusted module origins in
+`EXTENSION_LIST`. The standalone reflection helper remains available to
+development tools but is not an opt-in or security boundary.

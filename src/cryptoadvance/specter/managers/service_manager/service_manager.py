@@ -89,14 +89,15 @@ class ExtensionManager:
                 if clazz.__module__ == module:
                     configured[clazz] = module
 
+        # CWD discovery imports every matching module before its identity or
+        # opt-in state can be checked. Never invoke it from the instance-policy
+        # manager, even in development. Explicit EXTENSION_LIST origins support
+        # editable local extension installs without pre-consent imports.
         if app.config.get("SERVICES_LOAD_FROM_CWD", False):
-            logger.info("----> starting service discovery dynamic")
-            dynamic_loaded_classes = get_subclasses_for_clazz_in_cwd(Extension)
-            for clazz in dynamic_loaded_classes:
-                logger.info(f"    Found {clazz.__name__}")
-            class_list.extend(dynamic_loaded_classes)
-        else:
-            logger.info("----> skipping service discovery dynamic")
+            logger.warning(
+                "SERVICES_LOAD_FROM_CWD ignored for extension activation; "
+                "configure trusted modules in EXTENSION_LIST instead"
+            )
         logger.info("----> starting service loading")
         # Validate before constructing anything or registering blueprints.
         discovered = {}

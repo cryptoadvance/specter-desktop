@@ -1,6 +1,8 @@
 import logging
+from functools import wraps
 from typing import Dict, List
 
+from apscheduler.util import ref_to_obj
 from cryptoadvance.specter.util.reflection import (
     get_template_static_folder,
     get_subclasses,
@@ -18,6 +20,34 @@ from ...specter_error import SpecterInternalException
 
 
 logger = logging.getLogger(__name__)
+
+
+class ExtensionScheduler:
+    """Pass cooperative extensions a scheduler whose jobs follow their policy.
+
+    APScheduler retains callables after the registration callback returns. The
+    callback gate alone cannot stop those already-registered jobs on disable.
+    """
+
+    def __init__(self, scheduler, enabled):
+        self._scheduler = scheduler
+        self._enabled = enabled
+
+    def __getattr__(self, name):
+        return getattr(self._scheduler, name)
+
+    def add_job(self, id, func, **kwargs):
+        if isinstance(func, str):
+            func = ref_to_obj(func)
+        if not callable(func):
+            raise TypeError("Extension scheduler jobs require a callable")
+
+        @wraps(func)
+        def guarded_job(*job_args, **job_kwargs):
+            if self._enabled():
+                return func(*job_args, **job_kwargs)
+
+        return self._scheduler.add_job(id, guarded_job, **kwargs)
 
 
 class CallbackExecutor:
@@ -55,8 +85,15 @@ class CallbackExecutor:
                     logger.debug(
                         f"About to execute on ext {ext.id} callback_{callback.id}"
                     )
+                ext_kwargs = kwargs
+                if callback.id == "after_serverpy_init_app" and "scheduler" in kwargs:
+                    ext_kwargs = dict(kwargs)
+                    ext_kwargs["scheduler"] = ExtensionScheduler(
+                        kwargs["scheduler"],
+                        lambda ext=ext: self.callback_allowed(ext, callback),
+                    )
                 return_values[ext.id] = getattr(ext, f"callback_{callback.id}")(
-                    *args, **kwargs
+                    *args, **ext_kwargs
                 )
                 # logger.debug(f"returned {return_values[ext.id]}")
 

@@ -50,10 +50,24 @@ class DeviceManager:
         devices = {}
         devices_files = load_jsons(self.data_folder, key="name")
         for device_alias in devices_files:
+            device_type = devices_files[device_alias]["type"]
+            device_class = get_device_class(device_type)
+            if self.service_manager is not None and (
+                device_class.device_type != device_type
+                or device_class not in self.supported_devices
+            ):
+                # A disabled extension is not imported on a cold start. Keep
+                # its JSON untouched for re-enabling, rather than loading it
+                # as GenericDevice (or exposing a disabled class in this
+                # process). The same rule rejects unrecognized device types.
+                logger.warning(
+                    "Device type %s unavailable; leaving %s on disk",
+                    device_type,
+                    device_alias,
+                )
+                continue
             fullpath = os.path.join(self.data_folder, "%s.json" % device_alias)
-            devices[devices_files[device_alias]["name"]] = get_device_class(
-                devices_files[device_alias]["type"]
-            ).from_json(
+            devices[devices_files[device_alias]["name"]] = device_class.from_json(
                 devices_files[device_alias],
                 self,
                 default_alias=device_alias,

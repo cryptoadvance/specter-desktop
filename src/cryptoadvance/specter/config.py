@@ -182,9 +182,8 @@ class BaseConfig(object):
     # One of "prod", "beta" or "alpha". Every Service below will be not available
     SERVICES_DEVSTATUS_THRESHOLD = os.getenv("SERVICES_DEVSTATUS_THRESHOLD", "prod")
 
-    # If the Current Working Directory doesn't look like a Specter-desktop Source-Dir
-    # it will try to load Services from that directory if True
-    # THIS MIGHT BE A SECURITY_CRITICAL SETTING. DON'T SWITH TO TRUE IN PROD
+    # Legacy development-only flag. The extension manager intentionally does
+    # not import arbitrary CWD modules; use explicit EXTENSION_LIST origins.
     SERVICES_LOAD_FROM_CWD = False
 
     # List of extensions (services) to potentially load
@@ -230,8 +229,8 @@ class DevelopmentConfig(BaseConfig):
     # One of "prod", "beta" or "alpha". Every Service below will be not available
     SERVICES_DEVSTATUS_THRESHOLD = os.getenv("SERVICES_DEVSTATUS_THRESHOLD", "alpha")
 
-    # Developing Extensions should be possible in DevelopmentConfig
-    SERVICES_LOAD_FROM_CWD = True
+    # Editable local extensions are configured explicitly in EXTENSION_LIST.
+    SERVICES_LOAD_FROM_CWD = False
 
 
 class TestConfig(BaseConfig):

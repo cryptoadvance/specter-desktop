@@ -98,9 +98,8 @@ def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
         MODULE + ".get_classlist_of_type_clazz_from_modulelist",
         lambda *args, **kwargs: [Enabled],
     )
-    monkeypatch.setattr(
-        MODULE + ".get_subclasses_for_clazz_in_cwd", lambda *args: [Unknown]
-    )
+    cwd_discovery = Mock(side_effect=AssertionError("CWD discovery imported code"))
+    monkeypatch.setattr(MODULE + ".get_subclasses_for_clazz_in_cwd", cwd_discovery)
     monkeypatch.setattr(
         ExtensionManager, "configure_service_for_module", lambda *args: None
     )
@@ -112,6 +111,7 @@ def test_unknown_identity_never_constructed_or_imported(monkeypatch, tmp_path):
         manager = ExtensionManager(specter, "alpha")
     assert list(manager.services) == ["enabled"]
     assert "unreviewed" not in specter.ext
+    cwd_discovery.assert_not_called()
     registered.assert_called_once()
     assert registered.call_args.args[0] is Enabled
     assert executor.call_count == 1

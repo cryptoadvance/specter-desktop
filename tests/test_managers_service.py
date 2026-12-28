@@ -182,9 +182,6 @@ def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
         name = "Dynamic"
         devstatus = "prod"
 
-    class Collision(Dynamic):
-        id = "electrum"
-
     mock_flaskapp.config.update(
         EXTENSION_LIST=[
             ElectrumService.__module__,
@@ -201,7 +198,8 @@ def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
         return_value=[Dynamic, ElectrumService],
     ) as dynamic:
         manager = ExtensionManager(Instance(), "alpha")
-        assert "Unclassified extension stacktrack" in caplog.text
+        dynamic.assert_not_called()
+        assert "SERVICES_LOAD_FROM_CWD ignored" in caplog.text
 
         def active():
             return {k for k, ext in manager.services.items() if ext.active}
@@ -216,12 +214,9 @@ def test_manager_instance_selection(mock_flaskapp, tmp_path, caplog):
         assert active() == {"electrum"}
 
         register.reset_mock()
-        dynamic.return_value = [Collision]
-        with pytest.raises(
-            ExtensionException, match="Duplicate extension ID: electrum"
-        ):
-            ExtensionManager(Instance(), "alpha")
-        register.assert_not_called()
+        dynamic.return_value = [Dynamic]
+        ExtensionManager(Instance(), "alpha")
+        dynamic.assert_not_called()
 
 
 def test_ExtensionManager2(mock_specter, mock_flaskapp, caplog):
