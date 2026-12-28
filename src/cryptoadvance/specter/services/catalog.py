@@ -1,9 +1,49 @@
 """Read literal extension declarations without importing even parent packages."""
 
 import ast
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+logger = logging.getLogger(__name__)
+
+# Catalog icons are served by a core route because a disabled extension has no
+# static route. Only these types are read; SVG is served sandboxed (see route).
+ICON_MIMETYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+MAX_ICON_BYTES = 256 * 1024
+
+
+def read_icon(static_dir, icon):
+    """Return (bytes, mimetype) for an icon inside static_dir, else None.
+
+    The path comes from the extension's declaration, so it must not escape
+    static_dir (no "..", absolute paths or symlinks pointing outside).
+    """
+    if not isinstance(icon, str) or not icon:
+        return None
+    mimetype = ICON_MIMETYPES.get(Path(icon).suffix.lower())
+    if mimetype is None:
+        logger.warning("Catalog icon %s has an unsupported type; ignoring", icon)
+        return None
+    root = Path(static_dir).resolve()
+    path = (root / icon).resolve()
+    if not path.is_relative_to(root):
+        logger.warning("Catalog icon %s escapes %s; ignoring", icon, root)
+        return None
+    if not path.is_file():
+        logger.warning("Catalog icon %s not found in %s", icon, root)
+        return None
+    if path.stat().st_size > MAX_ICON_BYTES:
+        logger.warning("Catalog icon %s exceeds %d bytes", path, MAX_ICON_BYTES)
+        return None
+    return path.read_bytes(), mimetype
 
 
 def read_card(module):
@@ -63,6 +103,8 @@ def read_card(module):
         if isinstance(fields.get("sort_priority"), int)
         else 0,
         devstatus=fields["devstatus"],
+        # No static route exists for a catalog-only card; see catalog_icon.
         icon=None,
+        catalog_icon=read_icon(sources[0].parent / "static", fields.get("icon")),
         catalog_only=True,
     )

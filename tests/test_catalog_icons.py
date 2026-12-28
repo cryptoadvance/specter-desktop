@@ -1,0 +1,78 @@
+"""Icons of disabled (catalog-only) extensions are collected at startup."""
+
+from types import SimpleNamespace
+
+from cryptoadvance.specter.services import catalog
+from cryptoadvance.specter.services.catalog import read_card, read_icon
+
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+def _static(tmp_path):
+    static = tmp_path / "pkg" / "static"
+    (static / "addon" / "img").mkdir(parents=True)
+    (static / "addon" / "img" / "logo.png").write_bytes(PNG)
+    (static / "addon" / "img" / "logo.svg").write_text("<svg/>")
+    (static / "addon" / "img" / "notes.txt").write_text("nope")
+    (tmp_path / "secret.png").write_bytes(b"outside")
+    return static
+
+
+def test_read_icon_accepts_supported_types(tmp_path):
+    static = _static(tmp_path)
+    assert read_icon(static, "addon/img/logo.png") == (PNG, "image/png")
+    assert read_icon(static, "addon/img/logo.svg") == (b"<svg/>", "image/svg+xml")
+
+
+def test_read_icon_rejects_unsafe_or_missing(tmp_path, monkeypatch):
+    static = _static(tmp_path)
+    assert read_icon(static, None) is None
+    assert read_icon(static, "") is None
+    assert read_icon(static, "addon/img/notes.txt") is None
+    assert read_icon(static, "addon/img/missing.png") is None
+    assert read_icon(static, "../../secret.png") is None
+    assert read_icon(static, str(tmp_path / "secret.png")) is None
+    (static / "link.png").symlink_to(tmp_path / "secret.png")
+    assert read_icon(static, "link.png") is None
+    monkeypatch.setattr(catalog, "MAX_ICON_BYTES", len(PNG) - 1)
+    assert read_icon(static, "addon/img/logo.png") is None
+
+
+def test_read_card_collects_icon_without_import(tmp_path, monkeypatch):
+    pkg = tmp_path / "acmeicon" / "specterext" / "addon"
+    pkg.mkdir(parents=True)
+    (pkg / "service.py").write_text(
+        "raise AssertionError('imported')\n"
+        "class AddonService(Service):\n"
+        "    id = 'addon'\n"
+        "    devstatus = 'prod'\n"
+        "    icon = 'addon/img/logo.png'\n"
+    )
+    (pkg / "static" / "addon" / "img").mkdir(parents=True)
+    (pkg / "static" / "addon" / "img" / "logo.png").write_bytes(PNG)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    card = read_card("acmeicon.specterext.addon.service")
+    assert card.icon is None
+    assert card.catalog_icon == (PNG, "image/png")
+
+
+def test_catalog_icon_route(app_no_node):
+    app = app_no_node
+    manager = app.specter.service_manager
+    manager._catalog_only["iconaddon"] = SimpleNamespace(
+        id="iconaddon", catalog_icon=(b"<svg/>", "image/svg+xml")
+    )
+    manager._catalog_only["noicon"] = SimpleNamespace(id="noicon", catalog_icon=None)
+    try:
+        with app.test_client() as client:
+            response = client.get("/services/catalog-icon/iconaddon")
+            assert response.status_code == 200
+            assert response.data == b"<svg/>"
+            assert response.headers["Content-Type"] == "image/svg+xml"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert "sandbox" in response.headers["Content-Security-Policy"]
+            assert client.get("/services/catalog-icon/noicon").status_code == 404
+            assert client.get("/services/catalog-icon/unknown").status_code == 404
+    finally:
+        manager._catalog_only.pop("iconaddon", None)
+        manager._catalog_only.pop("noicon", None)

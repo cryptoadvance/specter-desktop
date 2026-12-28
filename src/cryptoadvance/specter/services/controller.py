@@ -3,7 +3,7 @@ from functools import wraps
 
 from flask import Blueprint
 from flask import current_app as app
-from flask import redirect, render_template, request, url_for
+from flask import abort, make_response, redirect, render_template, request, url_for
 from flask_babel import lazy_gettext as _
 from flask_login import current_user, login_required
 
@@ -64,6 +64,24 @@ def choose():
             if classify_extension(module, service_id) == "internal"
         ),
     )
+
+
+@services_endpoint.route("/catalog-icon/<service_id>", methods=["GET"])
+def catalog_icon(service_id):
+    """Icon of a disabled extension, collected at startup without importing it."""
+    card = app.specter.service_manager._catalog_only.get(service_id)
+    icon = getattr(card, "catalog_icon", None)
+    if icon is None:
+        abort(404)
+    data, mimetype = icon
+    response = make_response(data)
+    response.headers["Content-Type"] = mimetype
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    # An SVG opened directly must not run scripts or load anything.
+    response.headers[
+        "Content-Security-Policy"
+    ] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    return response
 
 
 @services_endpoint.route("/choose/<service_id>/selection", methods=["POST"])
