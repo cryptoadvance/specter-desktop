@@ -12,6 +12,7 @@ from flask_login import current_user, login_required, logout_user
 from cryptoadvance.specter.specter import Specter
 
 from ..helpers import create_unique_id, is_relative_url
+from ..node import Node
 from ..server_endpoints import flash
 from ..services import ExtensionException
 from ..user import (
@@ -87,8 +88,10 @@ def login_method_rpcpasswordaspin():
     # This can be overridden via ENV_var.
 
     specter: Specter = app.specter
-    if specter.node and specter.node.rpc and specter.node._get_rpc().test_connection():
-        rpc = specter.node._get_rpc().clone()
+    node = specter.node
+    # Other nodes, e.g. Spectrum, have no Bitcoin Core password to check the pin against
+    if isinstance(node, Node) and node.rpc and node._get_rpc().test_connection():
+        rpc = node._get_rpc().clone()
     else:
         confs = _detect_rpc_confs_via_datadir(
             None,
