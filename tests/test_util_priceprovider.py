@@ -118,13 +118,11 @@ def test_get_price_at():
         # Bitstamp ticker endpoint
         if "bitstamp.net/api/v2/ticker" in url:
             response.json.return_value = {"last": "45000.50"}
-        # Coindesk currentprice endpoint
-        elif "api.coindesk.com/v1/bpi/currentprice" in url:
-            currency_code = url.split("/")[-1].replace(".json", "")
+        # Coinbase spot price endpoint
+        elif "api.coinbase.com/v2/prices/BTC-" in url:
+            currency_code = url.split("/")[-2].split("-")[1]
             response.json.return_value = {
-                "bpi": {
-                    currency_code: {"rate_float": 45000.50}
-                }
+                "data": {"amount": "45000.50", "base": "BTC", "currency": currency_code}
             }
         else:
             response.json.return_value = {}
@@ -138,7 +136,7 @@ def test_get_price_at():
         assert float(mytuple[0])
         assert mytuple[1] == "€"
 
-    # Now test them all for bitstamp and coindesk (skip spotbit as it requires Tor)
+    # Now test them all for bitstamp and coinbase (skip spotbit as it requires Tor)
     for currency in currency_mapping.keys():
         for exchange in currency_mapping[currency]["support"]:
             if exchange.startswith("spotbit_"):
@@ -149,6 +147,28 @@ def test_get_price_at():
                 mytuple = get_price_at(specter_mock)
                 assert float(mytuple[0])
                 assert mytuple[1] == currency_mapping[currency]["symbol"]
+
+
+def test_get_price_at_coinbase_xau_weight_units():
+    # Coinbase BTC-XAU is troy oz per BTC (~13.5 in 2026), same unit as old Coindesk BPI
+    specter_mock = MagicMock()
+    specter_mock.requests_session.return_value = requests.Session()
+    specter_mock.price_check = True
+    specter_mock.price_provider = "coinbase_xau"
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {
+        "data": {"amount": "13.5", "base": "BTC", "currency": "XAU"}
+    }
+    with patch("requests.Session.get", return_value=response):
+        specter_mock.weight_unit = "oz"
+        assert get_price_at(specter_mock) == (13.5, " oz. ")
+        specter_mock.weight_unit = "gram"
+        price, symbol = get_price_at(specter_mock)
+        assert price == pytest.approx(13.5 * 31.1034768) and symbol == " g."
+        specter_mock.weight_unit = "kg"
+        price, symbol = get_price_at(specter_mock)
+        assert price == pytest.approx(13.5 * 31.1034768 / 1000) and symbol == " kg"
 
 
 def test_get_price_at_historic():
@@ -192,10 +212,10 @@ def test_get_price_at_errorhandling():
         get_price_at(specter_mock)
     assert "Cannot parse exchange_currency: bitstamp" in str(se.value)
 
-    specter_mock.price_provider = f"coindesk_usd"
+    specter_mock.price_provider = f"coinbase_usd"
     with pytest.raises(SpecterError) as se:
         get_price_at(specter_mock, "someOtherDate")
-    assert "coindesk does not support historic prices" in str(se.value)
+    assert "coinbase does not support historic prices" in str(se.value)
 
     specter_mock.price_provider = f"spotbit_coindesk_usd"
     with pytest.raises(SpecterError) as se:
@@ -208,6 +228,7 @@ def test_get_price_at_errorhandling():
 
 def test_parse_exchange_currency():
     assert _parse_exchange_currency("bitstamp_eur") == ("bitstamp", "eur")
+    assert _parse_exchange_currency("coindesk_chf") == ("coinbase", "chf")
     assert _parse_exchange_currency("spotbit_bitstamp_eur") == (
         "spotbit_bitstamp",
         "eur",
