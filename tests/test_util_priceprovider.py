@@ -149,6 +149,28 @@ def test_get_price_at():
                 assert mytuple[1] == currency_mapping[currency]["symbol"]
 
 
+def test_get_price_at_coinbase_xau_weight_units():
+    # Coinbase BTC-XAU is troy oz per BTC (~13.5 in 2026), same unit as old Coindesk BPI
+    specter_mock = MagicMock()
+    specter_mock.requests_session.return_value = requests.Session()
+    specter_mock.price_check = True
+    specter_mock.price_provider = "coinbase_xau"
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {
+        "data": {"amount": "13.5", "base": "BTC", "currency": "XAU"}
+    }
+    with patch("requests.Session.get", return_value=response):
+        specter_mock.weight_unit = "oz"
+        assert get_price_at(specter_mock) == (13.5, " oz. ")
+        specter_mock.weight_unit = "gram"
+        price, symbol = get_price_at(specter_mock)
+        assert price == pytest.approx(13.5 * 31.1034768) and symbol == " g."
+        specter_mock.weight_unit = "kg"
+        price, symbol = get_price_at(specter_mock)
+        assert price == pytest.approx(13.5 * 31.1034768 / 1000) and symbol == " kg"
+
+
 def test_get_price_at_historic():
     specter_mock = MagicMock()
     specter_mock.requests_session.return_value = requests.Session()

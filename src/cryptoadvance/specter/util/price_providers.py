@@ -10,7 +10,8 @@ from ..util.requests_tools import failsafe_request_get
 
 logger = logging.getLogger(__name__)
 
-OZ_TO_G = 28.3495231
+# precious metals (XAU, XAG, ...) are quoted per troy ounce
+OZ_TO_G = 31.1034768
 
 currency_mapping = {
     "usd": {
@@ -123,7 +124,7 @@ def get_price_at(specter, timestamp="now"):
                     f"The currency {currency} is not supported on exchange {exchange}"
                 )
 
-            if specter.price_provider.startswith("bitstamp"):
+            if exchange == "bitstamp":
                 if timestamp == "now":
                     price = failsafe_request_get(
                         requests_session,
@@ -145,8 +146,8 @@ def get_price_at(specter, timestamp="now"):
                     )
                 else:
                     raise SpecterError("coinbase does not support historic prices")
-            elif specter.price_provider.startswith("spotbit"):
-                exchange = specter.price_provider.split("spotbit_")[1].split("_")[0]
+            elif exchange.startswith("spotbit_"):
+                exchange = exchange.split("spotbit_")[1]
 
                 if timestamp == "now":
 
