@@ -77,6 +77,7 @@ def test_global_device_policy(tmp_path, monkeypatch):
             "uid": "test",
             "testing": {"allow_threading_for_testing": False},
         }
+        user_manager = SimpleNamespace(users=[])
         chain, is_liquid, node, rpc = "main", False, MagicMock(), None
 
         def update_services(self, names):
@@ -107,6 +108,7 @@ def test_global_device_policy(tmp_path, monkeypatch):
     )
     alice = User("alice", "alice", None, {}, instance, services=["faucet"])
     bob = User("bob", "bob", None, {}, instance, services=[])
+    instance.user_manager = SimpleNamespace(users=[alice, bob])
     app = Flask(__name__)
     app.specter = instance
     app.secret_key = "test"
@@ -149,7 +151,13 @@ def test_global_device_policy(tmp_path, monkeypatch):
             "private", OptionalDevice.device_type, []
         )
         original = Path(saved.fullpath).read_bytes()
-        manager.set_active_services([])
+        with pytest.raises(SpecterError, match="saved devices"):
+            manager.set_active_services([])
+        assert instance.config["services"] == ["faucet"]
+        # A manual config override remains possible; retained JSON must still
+        # be unavailable rather than converted to a generic device.
+        instance.update_services([])
+        manager.register_selected_devices()
         check(False)
         manager.set_active_services(["faucet"])
         check(True)

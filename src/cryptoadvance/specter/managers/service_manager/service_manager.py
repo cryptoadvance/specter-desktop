@@ -495,9 +495,6 @@ class ExtensionManager:
         }
         if not device_types:
             return False
-        if not hasattr(self.specter, "user_manager"):
-            # Service-manager-only tests use a specter stub without user data.
-            return False
         for user in self.specter.user_manager.users:
             saved = load_jsons(user.device_manager.data_folder, key="name")
             if any(device.get("type") in device_types for device in saved.values()):
