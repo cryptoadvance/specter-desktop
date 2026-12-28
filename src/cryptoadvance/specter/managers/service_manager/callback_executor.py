@@ -1,5 +1,4 @@
 import logging
-from functools import wraps
 from typing import Dict, List
 
 from apscheduler.util import ref_to_obj
@@ -27,6 +26,8 @@ class ExtensionScheduler:
 
     APScheduler retains callables after the registration callback returns. The
     callback gate alone cannot stop those already-registered jobs on disable.
+    The local guard intentionally cannot be serialized by a persistent
+    jobstore: serializing the original callable would bypass this policy.
     """
 
     def __init__(self, scheduler, enabled):
@@ -42,7 +43,6 @@ class ExtensionScheduler:
         if not callable(func):
             raise TypeError("Extension scheduler jobs require a callable")
 
-        @wraps(func)
         def guarded_job(*job_args, **job_kwargs):
             if self._enabled():
                 return func(*job_args, **job_kwargs)

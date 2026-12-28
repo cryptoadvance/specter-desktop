@@ -57,6 +57,11 @@ that start their own threads or reach directly into the underlying scheduler
 are trusted in-process code, not sandboxed by this policy. Stored devices from
 a disabled extension remain on disk but are unavailable until it is enabled
 and the process restarts; they must never be treated as generic devices.
+Wallets referencing those devices are likewise unavailable while disabled;
+their wallet JSON and Core data remain intact and load again after re-enable
+and restart. An already-loaded wallet fails closed when its device disappears.
+The guarded job callable cannot be serialized into a persistent jobstore;
+only the default in-memory scheduler is supported for extension jobs.
 Configured disabled source modules are read as literal catalog declarations
 without importing them. `SERVICES_LOAD_FROM_CWD=True` is ignored by the instance-policy manager:
 development extensions must have explicit trusted module origins in

@@ -6,6 +6,7 @@ not funded wallet creation or transaction signing.
 
 import os
 from pathlib import Path
+import pickle
 import subprocess
 import sys
 
@@ -154,7 +155,15 @@ def probe(data, phase):
             addon = manager.services["addon"]
             job = app.apscheduler.get_job("addon_probe")
             assert job is not None
-            assert job.func.__wrapped__.__self__ is addon
+            assert job.func is not addon.tick
+            # A persistent job store must reject this local guard rather than
+            # deserialize it back to the unguarded original callable.
+            try:
+                pickle.dumps(job.func)
+            except (AttributeError, pickle.PicklingError):
+                pass
+            else:
+                raise AssertionError("scheduler guard serialized without policy")
             job.func()  # run a real registered job synchronously, no clock race
             assert addon.jobs == 1
             before_calls = getattr(addon, "calls", 0)
