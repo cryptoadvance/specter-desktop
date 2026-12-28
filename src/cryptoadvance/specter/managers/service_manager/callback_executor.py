@@ -21,6 +21,18 @@ from ...specter_error import SpecterInternalException
 logger = logging.getLogger(__name__)
 
 
+class ExtensionJob:
+    """Read-only job metadata; mutation through a Job would replace the guard."""
+
+    def __init__(self, job):
+        self._job = job
+
+    def __getattr__(self, name):
+        if name not in {"id", "name", "next_run_time", "pending"}:
+            raise AttributeError(f"ExtensionJob.{name} is unavailable")
+        return getattr(self._job, name)
+
+
 class ExtensionScheduler:
     """Pass cooperative extensions a scheduler whose jobs follow their policy.
 
@@ -35,11 +47,22 @@ class ExtensionScheduler:
         self._enabled = enabled
 
     def __getattr__(self, name):
-        if name in {"task", "scheduler", "modify_job"}:
-            raise AttributeError(
-                f"ExtensionScheduler.{name} is unsupported; register guarded jobs with add_job"
-            )
+        if name not in {
+            "app",
+            "remove_job",
+            "pause_job",
+            "resume_job",
+            "reschedule_job",
+        }:
+            raise AttributeError(f"ExtensionScheduler.{name} is unsupported")
         return getattr(self._scheduler, name)
+
+    def get_job(self, *args, **kwargs):
+        job = self._scheduler.get_job(*args, **kwargs)
+        return ExtensionJob(job) if job is not None else None
+
+    def get_jobs(self, *args, **kwargs):
+        return [ExtensionJob(job) for job in self._scheduler.get_jobs(*args, **kwargs)]
 
     def add_job(self, id, func, **kwargs):
         if isinstance(func, str):
@@ -51,7 +74,7 @@ class ExtensionScheduler:
             if self._enabled():
                 return func(*job_args, **job_kwargs)
 
-        return self._scheduler.add_job(id, guarded_job, **kwargs)
+        return ExtensionJob(self._scheduler.add_job(id, guarded_job, **kwargs))
 
 
 class CallbackExecutor:

@@ -54,9 +54,11 @@ unloading/re-enabling across an existing process requires a manual restart.
 Jobs registered through the supplied `scheduler.add_job` are gated again at
 execution, but a job already executing when disabled can finish. Extensions
 cannot register jobs through the facade's `task`, `scheduler` or `modify_job`
-shortcuts; those bypass the `add_job` guard and are unsupported. The admin
-chooser also refuses to disable an extension while **any user's** saved
-devices require it; remove/migrate dependent wallets and devices first.
+shortcuts; those bypass the `add_job` guard and are unsupported. `add_job`,
+`get_job`, and `get_jobs` return read-only job metadata, not mutable APScheduler
+Job objects. The admin chooser refuses to disable an extension while any
+user's saved devices require it; remove/migrate dependent wallets and devices
+first.
 Manual config changes or uninstall can still leave saved extension devices
 unavailable, without converting or deleting their JSON. Unknown persisted
 device types are also kept unavailable rather than guessed as `GenericDevice`:

@@ -1,4 +1,5 @@
 import logging
+import json
 import sys
 import pytest
 from pathlib import PosixPath, Path
@@ -151,6 +152,18 @@ def test_global_device_policy(tmp_path, monkeypatch):
             "private", OptionalDevice.device_type, []
         )
         original = Path(saved.fullpath).read_bytes()
+        ordinary = alice.device_manager.add_device("ordinary", "other", [])
+        ordinary_file = Path(ordinary.fullpath)
+        ordinary_json = json.loads(ordinary_file.read_text())
+        ordinary_json["name"] = "private"
+        ordinary_file.write_text(json.dumps(ordinary_json))
+        saved_mtime = Path(saved.fullpath).stat().st_mtime_ns
+        os.utime(
+            ordinary_file,
+            ns=(saved_mtime + 1_000_000_000, saved_mtime + 1_000_000_000),
+        )
+        assert manager.has_saved_extension_devices("faucet")
+        alice.device_manager.remove_device(ordinary)
         with pytest.raises(SpecterError, match="saved devices"):
             manager.set_active_services([])
         assert instance.config["services"] == ["faucet"]

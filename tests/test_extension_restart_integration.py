@@ -97,16 +97,43 @@ def probe(data, phase):
 
     app = create_app(config=IntegrationConfig)
 
+    class JobSurface:
+        id = "probe"
+
+        def modify(self, **kwargs):
+            raise AssertionError("job mutation bypassed the guard")
+
     class SchedulerSurface:
         task = object()
         scheduler = object()
         modify_job = object()
+
+        def add_job(self, *args, **kwargs):
+            return JobSurface()
+
+        def get_job(self, *args, **kwargs):
+            return JobSurface()
+
+        def get_jobs(self, *args, **kwargs):
+            return [JobSurface()]
 
     guarded = ExtensionScheduler(SchedulerSurface(), lambda: True)
     for unsupported in ("task", "scheduler", "modify_job"):
         try:
             getattr(guarded, unsupported)
             assert False, f"{unsupported} unexpectedly bypassed add_job"
+        except AttributeError:
+            pass
+    for job in (
+        guarded.add_job("probe", lambda: None),
+        guarded.get_job("probe"),
+        *guarded.get_jobs(),
+    ):
+        assert job is not None
+        assert job.id == "probe"
+        try:
+            job.modify(func=lambda: None)
+            assert False, "job mutation unexpectedly bypassed add_job"
         except AttributeError:
             pass
     # Use production registration (the TESTING controller-reload workaround can

@@ -496,7 +496,9 @@ class ExtensionManager:
         if not device_types:
             return False
         for user in self.specter.user_manager.users:
-            saved = load_jsons(user.device_manager.data_folder, key="name")
+            # File aliases are unique; names are not. Keying by name can hide
+            # an extension device behind a later ordinary device of that name.
+            saved = load_jsons(user.device_manager.data_folder)
             if any(device.get("type") in device_types for device in saved.values()):
                 return True
         return False
