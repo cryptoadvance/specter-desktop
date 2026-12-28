@@ -193,6 +193,13 @@
         </div>
     {% endif %}
 
+    {% if restart_pending %}
+        <div class="yellow_warn_box" data-cy="plugins-restart-pending">
+            <p><b>{{ _("Restart required") }}</b></p>
+            <p>{{ _("Restart Specter to apply your plugin changes:") }} {{ restart_pending | join(", ") }}</p>
+        </div>
+    {% endif %}
+
     <div class="card center auto-width" data-style="min-width: 90%;">
         <h3 class="mt-8 mb-3">Plugins in Production</h3>
         <div class="grid grid-cols-2 gap-3">

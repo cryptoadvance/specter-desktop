@@ -45,10 +45,32 @@ def user_secret_decrypted_required(func):
     return wrapper
 
 
+def restart_pending(manager):
+    """Names of extensions whose selection differs from what this process loaded.
+
+    Enabling only takes effect after a restart (disabled extensions are never
+    imported); a disabled extension stays loaded, though gated, until restart.
+    """
+    pending = [
+        card
+        for card in manager._catalog_only.values()
+        if manager.extension_enabled(card.id)
+    ]
+    pending += [
+        ext
+        for ext_id, ext in manager.services.items()
+        if classify_extension(manager._extension_modules.get(ext_id), ext_id)
+        == "non-internal"
+        and not manager.extension_enabled(ext_id)
+    ]
+    return sorted(getattr(entry, "name", entry.id) for entry in pending)
+
+
 @services_endpoint.route("/choose", methods=["GET"])
 def choose():
     return render_template(
         "services/choose.jinja",
+        restart_pending=restart_pending(app.specter.service_manager),
         is_login_disabled=app.config["LOGIN_DISABLED"],
         specter=app.specter,
         services=app.specter.service_manager.catalog_sorted,

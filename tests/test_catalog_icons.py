@@ -76,3 +76,33 @@ def test_catalog_icon_route(app_no_node):
     finally:
         manager._catalog_only.pop("iconaddon", None)
         manager._catalog_only.pop("noicon", None)
+
+
+def test_restart_pending_lists_unapplied_selection():
+    from cryptoadvance.specter.services.controller import restart_pending
+
+    enabled = {"newaddon", "devhelp"}
+    manager = SimpleNamespace(
+        _catalog_only={
+            "newaddon": SimpleNamespace(id="newaddon", name="New Addon"),
+            "offaddon": SimpleNamespace(id="offaddon", name="Off Addon"),
+        },
+        services={
+            "oldaddon": SimpleNamespace(id="oldaddon", name="Old Addon"),
+            "liveaddon": SimpleNamespace(id="liveaddon", name="Live Addon"),
+            "devhelp": SimpleNamespace(id="devhelp", name="Devhelp"),
+        },
+        _extension_modules={
+            "newaddon": "acme.newaddon.service",
+            "offaddon": "acme.offaddon.service",
+            "oldaddon": "acme.oldaddon.service",
+            "liveaddon": "acme.liveaddon.service",
+            "devhelp": "cryptoadvance.specterext.devhelp.service",
+        },
+        extension_enabled=lambda ext_id: ext_id in enabled | {"liveaddon"},
+    )
+    # enabled but not loaded, and loaded but disabled; core services never
+    assert restart_pending(manager) == ["New Addon", "Old Addon"]
+    enabled.add("oldaddon")
+    manager._catalog_only.pop("newaddon")
+    assert restart_pending(manager) == []
