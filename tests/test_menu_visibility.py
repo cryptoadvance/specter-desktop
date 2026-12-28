@@ -1,6 +1,7 @@
 """Per-user sidebar visibility with a per-plugin default (optionality)."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from cryptoadvance.specter.managers.service_manager import ExtensionManager
 from cryptoadvance.specter.services.service import ServiceOptionality
@@ -71,6 +72,9 @@ def test_legacy_opt_out_hidden_choice_migrates_on_load():
     # A user who already has a new-format choice must keep that choice.
     already_migrated = User.from_json(dict(legacy, hidden_services=[]), specter)
     assert manager.shown_in_menu(already_migrated, opt_out)
+    # Storage fixtures and early deserialization may use a manager placeholder.
+    placeholder = SimpleNamespace(service_manager=Mock(), config={"uid": "test"})
+    assert User.from_json(legacy, placeholder).hidden_services == []
 
 
 def test_never_shown_when_disabled_unloaded_or_invisible():

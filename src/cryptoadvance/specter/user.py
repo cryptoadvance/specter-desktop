@@ -94,11 +94,15 @@ class User(UserMixin):
                 # service absent from `services` was hidden by this user.
                 # Preserve that choice for loaded and disabled catalog extensions.
                 manager = getattr(specter, "service_manager", None)
-                if manager is not None:
+                # Some callers deserialize users before manager initialization;
+                # don't treat a placeholder (including test mocks) as a catalog.
+                loaded = getattr(manager, "services", None)
+                if isinstance(loaded, dict):
                     from .services.service import ServiceOptionality
 
-                    extensions = list(manager.services.values()) + list(
-                        getattr(manager, "_catalog_only", {}).values()
+                    catalog = getattr(manager, "_catalog_only", {})
+                    extensions = list(loaded.values()) + list(
+                        catalog.values() if isinstance(catalog, dict) else []
                     )
                     hidden_services = [
                         ext.id
