@@ -38,6 +38,20 @@ def test_read_icon_rejects_unsafe_or_missing(tmp_path, monkeypatch):
     assert read_icon(static, "addon/img/logo.png") is None
 
 
+def test_read_icon_ignores_malformed_declarations_and_filesystem_errors(
+    tmp_path, monkeypatch
+):
+    static = _static(tmp_path)
+    assert read_icon(static, "bad\x00.png") is None
+    assert read_icon(static, "a" * 1025 + ".png") is None
+
+    def broken_resolve(self, *args, **kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(catalog.Path, "resolve", broken_resolve)
+    assert read_icon(static, "addon/img/logo.png") is None
+
+
 def test_read_card_collects_icon_without_import(tmp_path, monkeypatch):
     pkg = tmp_path / "acmeicon" / "specterext" / "addon"
     pkg.mkdir(parents=True)
@@ -47,13 +61,16 @@ def test_read_card_collects_icon_without_import(tmp_path, monkeypatch):
         "    id = 'addon'\n"
         "    devstatus = 'prod'\n"
         "    icon = 'addon/img/logo.png'\n"
+        "    optionality = ServiceOptionality.opt_out\n"
     )
     (pkg / "static" / "addon" / "img").mkdir(parents=True)
     (pkg / "static" / "addon" / "img" / "logo.png").write_bytes(PNG)
     monkeypatch.syspath_prepend(str(tmp_path))
     card = read_card("acmeicon.specterext.addon.service")
+    assert card is not None
     assert card.icon is None
     assert card.catalog_icon == (PNG, "image/png")
+    assert card.optionality == "opt_out"
 
 
 def test_catalog_icon_route(app_no_node):

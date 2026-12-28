@@ -78,22 +78,30 @@ def read_icon(static_dir, icon):
     """
     if not isinstance(icon, str) or not icon:
         return None
+    # Guard malformed/unbounded declarations before any filesystem calls.
+    if "\x00" in icon or len(icon) > 1024:
+        logger.warning("Invalid catalog icon declaration; ignoring")
+        return None
     mimetype = ICON_MIMETYPES.get(Path(icon).suffix.lower())
     if mimetype is None:
         logger.warning("Catalog icon %s has an unsupported type; ignoring", icon)
         return None
-    root = Path(static_dir).resolve()
-    path = (root / icon).resolve()
-    if not path.is_relative_to(root):
-        logger.warning("Catalog icon %s escapes %s; ignoring", icon, root)
+    try:
+        root = Path(static_dir).resolve()
+        path = (root / icon).resolve()
+        if not path.is_relative_to(root):
+            logger.warning("Catalog icon %s escapes %s; ignoring", icon, root)
+            return None
+        if not path.is_file():
+            logger.warning("Catalog icon %s not found in %s", icon, root)
+            return None
+        if path.stat().st_size > MAX_ICON_BYTES:
+            logger.warning("Catalog icon %s exceeds %d bytes", path, MAX_ICON_BYTES)
+            return None
+        return path.read_bytes(), mimetype
+    except (OSError, ValueError):
+        logger.warning("Catalog icon could not be read; ignoring", exc_info=True)
         return None
-    if not path.is_file():
-        logger.warning("Catalog icon %s not found in %s", icon, root)
-        return None
-    if path.stat().st_size > MAX_ICON_BYTES:
-        logger.warning("Catalog icon %s exceeds %d bytes", path, MAX_ICON_BYTES)
-        return None
-    return path.read_bytes(), mimetype
 
 
 def read_card(module):
@@ -138,6 +146,14 @@ def read_card(module):
             fields[key] = value.value
         elif key == "devstatus" and isinstance(value, ast.Name):
             fields[key] = value.id.removeprefix("devstatus_")
+        elif (
+            key == "optionality"
+            and isinstance(value, ast.Attribute)
+            and isinstance(value.value, ast.Name)
+            and value.value.id == "ServiceOptionality"
+            and value.attr in ("opt_in", "opt_out", "mandatory")
+        ):
+            fields[key] = value.attr
     identity = fields.get("id")
     if (
         not isinstance(identity, str)
@@ -153,6 +169,7 @@ def read_card(module):
         if isinstance(fields.get("sort_priority"), int)
         else 0,
         devstatus=fields["devstatus"],
+        optionality=fields.get("optionality", "opt_in"),
         # No static route exists for a catalog-only card; see catalog_icon.
         icon=None,
         catalog_icon=read_icon(sources[0].parent / "static", fields.get("icon")),

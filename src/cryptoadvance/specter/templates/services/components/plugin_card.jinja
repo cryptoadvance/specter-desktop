@@ -17,7 +17,7 @@
 
 {% macro selectable_plugin_card(plugin, selected_services, can_select, internal_services) -%}
 {# Only loaded extensions have a blueprint, so only they can link to their page. #}
-{% set page_url = None if plugin.catalog_only else url_for(plugin.id + '_endpoint.index') %}
+{% set page_url = None if plugin.catalog_only or (plugin.id not in internal_services and plugin.id not in selected_services) else url_for(plugin.id + '_endpoint.index') %}
 {% set enabled = plugin.id in selected_services %}
 {% set repo = (repo_links or {}).get(plugin.id) %}
 <div class="relative bg-dark-800 border-2 border-dark-700 rounded-xl p-4 flex flex-col justify-between {{ 'hover:border-accent' if page_url }}" data-cy="plugin-card-{{ plugin.id }}">
@@ -69,6 +69,7 @@
                 <input type="checkbox" name="show" value="1" {{ 'checked' if menu_state[plugin.id] }} onchange="this.form.submit()" data-cy="plugin-menu-{{ plugin.id }}">
                 {{ _("Show in menu") }}
             </label>
+            <noscript><button class="button mt-2" type="submit">{{ _("Save menu visibility") }}</button></noscript>
         </form>
     {% endif %}
     </div>

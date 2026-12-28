@@ -88,6 +88,24 @@ class User(UserMixin):
     @classmethod
     def from_json(cls, user_dict, specter):
         try:
+            hidden_services = user_dict.get("hidden_services", [])
+            if "hidden_services" not in user_dict:
+                # Before menu visibility was stored separately, an opt-out
+                # service absent from `services` was hidden by this user.
+                # Preserve that choice for loaded and disabled catalog extensions.
+                manager = getattr(specter, "service_manager", None)
+                if manager is not None:
+                    from .services.service import ServiceOptionality
+
+                    extensions = list(manager.services.values()) + list(
+                        getattr(manager, "_catalog_only", {}).values()
+                    )
+                    hidden_services = [
+                        ext.id
+                        for ext in extensions
+                        if ext.optionality == ServiceOptionality.opt_out
+                        and ext.id not in user_dict.get("services", [])
+                    ]
             user_args = {
                 "id": user_dict["id"],
                 "username": user_dict["username"],
@@ -99,7 +117,7 @@ class User(UserMixin):
                 "specter": specter,
                 "encrypted_user_secret": user_dict.get("encrypted_user_secret", None),
                 "services": user_dict.get("services", []),
-                "hidden_services": user_dict.get("hidden_services", []),
+                "hidden_services": hidden_services,
             }
             if not user_dict["is_admin"]:
                 user_args["config"] = user_dict["config"]

@@ -86,7 +86,7 @@ sudo yum -y install libusb libudev-devel libffi libffi-devel openssl-devel && su
 
 
 ### Set up virtualenv
-Specter is using `hwi-2.1.0` which by now supports higher Python versions than Specter itself. Specter currently supports Python 3.9 and 3.10.
+Specter requires Python 3.10 or newer (below 3.13). The CI and release builds use Python 3.10.
 
 ```sh
 git clone https://github.com/cryptoadvance/specter-desktop.git
