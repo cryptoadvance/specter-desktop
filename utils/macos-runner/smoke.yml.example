@@ -1,0 +1,19 @@
+name: Disposable Mac smoke test
+on: workflow_dispatch
+permissions: {}
+jobs:
+  smoke:
+    runs-on: specter-tart
+    timeout-minutes: 5
+    steps:
+      - name: Verify native toolchain without checking out code
+        shell: bash
+        run: |
+          set -eu
+          test "$(uname -sm)" = 'Darwin arm64'
+          sw_vers
+          xcrun --find lipo
+          command -v hdiutil
+          brew --prefix --installed libusb
+          python3.10 --version
+          node -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
