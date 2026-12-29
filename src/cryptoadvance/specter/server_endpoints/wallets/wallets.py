@@ -20,6 +20,7 @@ from ...helpers import (
 from ...key import Key
 from ...managers.wallet_manager import purposes
 from ...persistence import delete_file
+from ...rpc import RpcError
 from ...server_endpoints import flash
 from ...services import callbacks
 from ...services.callbacks import adjust_view_model
