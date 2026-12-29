@@ -1,5 +1,7 @@
 """Icons of disabled (catalog-only) extensions are collected at startup."""
 
+import py_compile
+import sys
 from types import SimpleNamespace
 
 from cryptoadvance.specter.services import catalog
@@ -71,6 +73,43 @@ def test_read_card_collects_icon_without_import(tmp_path, monkeypatch):
     assert card.icon is None
     assert card.catalog_icon == (PNG, "image/png")
     assert card.optionality == "opt_out"
+
+
+def test_frozen_card_requires_exact_bundled_module(tmp_path, monkeypatch):
+    package = tmp_path / "acme-frozen"
+    package.mkdir()
+    (package / "__init__.py").write_text("raise AssertionError('parent imported')")
+    source = package / "service.py"
+    source.write_text(
+        "raise AssertionError('service imported')\n"
+        "class Addon(Extension):\n"
+        "    id = 'addon'\n"
+        "    devstatus = devstatus_prod\n"
+        "    icon = 'logo.png'\n"
+        "    unrelated = 'not catalog data'\n"
+    )
+    (package / "static").mkdir()
+    (package / "static/logo.png").write_bytes(PNG)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = "acme-frozen.service"
+    expected = read_card(module)
+    assert expected is not None
+    assert expected.catalog_icon == (PNG, "image/png")
+    manifest = tmp_path / catalog.CATALOG_FILE
+    catalog.write_catalog(manifest, [module])
+    assert "not catalog data" not in manifest.read_text()
+    py_compile.compile(str(source), cfile=str(source.with_suffix(".pyc")), doraise=True)
+    source.unlink()
+    assert read_card(module) is None
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert read_card(module) == expected
+    assert read_card("other.service") is None
+    assert module not in sys.modules and "acme-frozen" not in sys.modules
+    source.write_text("class Other(Service):\n    id='other'\n    devstatus='prod'")
+    manifest.write_text("{")
+    assert read_card(module) is None
+    manifest.unlink()
+    assert read_card(module) is None
 
 
 def test_catalog_icon_route(app_no_node):

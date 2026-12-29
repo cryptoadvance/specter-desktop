@@ -2,6 +2,7 @@
 
 import ast
 import importlib.metadata
+import json
 import logging
 import re
 import sys
@@ -104,12 +105,49 @@ def read_icon(static_dir, icon):
         return None
 
 
+CATALOG_FILE = "specter-extension-catalog.json"
+
+
+def write_catalog(path, modules):
+    """Freeze only card metadata, never arbitrary class constants or source paths."""
+    entries = {}
+    for module in sorted(set(modules) - INTERNAL.keys()):
+        card = read_card(module)
+        if card is None:
+            continue
+        entry = vars(card).copy()
+        icon = entry.pop("catalog_icon")
+        if icon:
+            entry["image"] = [icon[0].hex(), icon[1]]
+        entries[module] = entry
+    path.write_text(json.dumps(entries, sort_keys=True), encoding="utf-8")
+
+
+def _frozen_card(root, module):
+    try:
+        entries = json.loads((root / CATALOG_FILE).read_text(encoding="utf-8"))
+        fields = entries[module]
+        if not isinstance(fields, dict):
+            return None
+        icon = None
+        if "image" in fields:
+            data, mime = fields["image"]
+            if mime not in ICON_MIMETYPES.values() or len(data) > 2 * MAX_ICON_BYTES:
+                return None
+            icon = bytes.fromhex(data), mime
+        return _card(fields, icon)
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def read_card(module):
-    # find_spec on a dotted name imports its parents. Only support plain source
-    # installs here; ambiguous or unavailable declarations must not trigger imports.
+    # find_spec on a dotted name imports its parents. In a frozen binary never
+    # substitute loose sources from sys.path for the bundled module's identity.
     parts = module.split(".")
     if not all(part.replace("-", "_").isidentifier() for part in parts):
         return None
+    if hasattr(sys, "_MEIPASS"):
+        return _frozen_card(Path(sys._MEIPASS), module)
     paths = {
         Path(root, *parts).with_suffix(".py").resolve()
         for root in sys.path
@@ -154,6 +192,10 @@ def read_card(module):
             and value.attr in ("opt_in", "opt_out", "mandatory")
         ):
             fields[key] = value.attr
+    return _card(fields, read_icon(sources[0].parent / "static", fields.get("icon")))
+
+
+def _card(fields, icon):
     identity = fields.get("id")
     if (
         not isinstance(identity, str)
@@ -172,6 +214,6 @@ def read_card(module):
         optionality=fields.get("optionality", "opt_in"),
         # No static route exists for a catalog-only card; see catalog_icon.
         icon=None,
-        catalog_icon=read_icon(sources[0].parent / "static", fields.get("icon")),
+        catalog_icon=icon,
         catalog_only=True,
     )
