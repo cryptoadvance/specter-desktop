@@ -35,8 +35,10 @@ def api(path, method="GET", data=None):
             # Confirm we still have permission to list runners before accepting 404.
             api(path.rsplit("/", 1)[0])
             return {}
+        status = re.search(r"\(HTTP (\d{3})\)", result.stderr)
+        code = f" (HTTP {status.group(1)})" if status else ""
         raise RuntimeError(
-            f"GitHub {method} {path} failed; check gh access and runners"
+            f"GitHub {method} {path} failed{code}; check gh access and runners"
         )
     if result.stdout.strip():
         return json.loads(result.stdout)
@@ -81,8 +83,10 @@ def session(repo):
     print(f"Disposable VM / runner: {vm}", flush=True)
     process = runner_id = None
     path = f"repos/{repo}/actions/runners"
-    run("tart", "clone", TEMPLATE, vm, timeout=300)
+    clone_attempted = False
     try:
+        clone_attempted = True
+        run("tart", "clone", TEMPLATE, vm, timeout=300)
         process = subprocess.Popen(
             ["tart", "run", vm, "--no-graphics", "--no-clipboard", "--net-softnet"],
             stdin=subprocess.DEVNULL,
@@ -125,16 +129,39 @@ def session(repo):
         )
         print("Runner exited. Check the job result in GitHub Actions.")
     finally:
+        # A second signal must not interrupt teardown of a networked guest.
+        previous_handlers = {
+            sig: signal.signal(sig, signal.SIG_IGN)
+            for sig in (signal.SIGTERM, signal.SIGHUP)
+        }
         try:
             if process and process.poll() is None:
-                run("tart", "stop", vm, "--timeout", "5", check=False, timeout=20)
-                process.wait(timeout=20)
+                try:
+                    run("tart", "stop", vm, "--timeout", "5", check=False, timeout=20)
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=20)
         finally:
             try:
-                run("tart", "delete", vm)
+                if clone_attempted:
+                    # A stop can race guest shutdown; retry deletion once.
+                    for attempt in range(2):
+                        try:
+                            result = run("tart", "delete", vm, check=False, timeout=60)
+                            if result.returncode == 0:
+                                break
+                        except subprocess.TimeoutExpired:
+                            pass
+                        if attempt == 1:
+                            raise RuntimeError(f"Could not delete disposable VM {vm}")
             finally:
-                if runner_id:
-                    api(f"{path}/{runner_id}", "DELETE")
+                try:
+                    if runner_id:
+                        api(f"{path}/{runner_id}", "DELETE")
+                finally:
+                    for sig, handler in previous_handlers.items():
+                        signal.signal(sig, handler)
 
 
 def main():

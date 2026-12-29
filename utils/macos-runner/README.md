@@ -40,7 +40,9 @@ public CI. Never register the workstation itself or use unreviewed PR code.
    Expect a checksum check and runner version, then clone deletion. The guest
    fetches the pinned [runner](https://github.com/actions/runner/releases/tag/v2.339.1)
    each time. Review and update both version and asset SHA256 in `prepare.sh`
-   when rotating releases. The runner may subsequently auto-update.
+   when rotating releases. This pin only covers the initial download: the runner
+   may subsequently auto-update to an unpinned version. Do not treat the pin as
+   an end-to-end executable integrity guarantee.
 
 ## One attended job
 
