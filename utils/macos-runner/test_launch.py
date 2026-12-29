@@ -77,8 +77,14 @@ class TestRunner(unittest.TestCase):
             def command(*args, **kwargs):
                 events.append(args[:2])
                 if args[:2] == ("tart", "stop"):
+                    self.assertEqual(
+                        launch.signal.getsignal(launch.signal.SIGINT),
+                        launch.signal.SIG_IGN,
+                    )
+                    self.assertTrue(kwargs["start_new_session"])
                     raise subprocess.TimeoutExpired("tart stop", 20)
                 if args[:2] == ("tart", "delete"):
+                    self.assertTrue(kwargs["start_new_session"])
                     return Mock(returncode=int(events.count(("tart", "delete")) == 1))
                 return Mock(returncode=0)
 
@@ -89,7 +95,9 @@ class TestRunner(unittest.TestCase):
             start.return_value.wait.side_effect = lambda **_: events.append(
                 ("process", "wait")
             )
-            launch.session(None)
+            with patch.object(launch.time, "sleep") as sleep:
+                launch.session(None)
+            sleep.assert_called_once_with(2)
             self.assertLess(
                 events.index(("process", "kill")), events.index(("tart", "delete"))
             )
@@ -120,6 +128,17 @@ class TestRunner(unittest.TestCase):
                 launch.session(None)
             self.assertEqual(run.call_args_list[-1].args[:2], ("tart", "delete"))
 
+    def test_failed_clone_without_vm_does_not_hide_clone_error(self):
+        with patch.object(launch, "run") as run, patch.object(launch.time, "sleep"):
+            run.side_effect = [
+                subprocess.TimeoutExpired("tart clone", 300),
+                Mock(returncode=1),
+                Mock(returncode=1),
+            ]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                launch.session(None)
+            self.assertEqual(run.call_count, 3)
+
     def test_delete_failure_still_deregisters_runner(self):
         with (
             patch.object(launch, "run") as run,
@@ -135,8 +154,11 @@ class TestRunner(unittest.TestCase):
             run.side_effect = lambda *args, **kwargs: Mock(
                 returncode=1 if args[:2] == ("tart", "delete") else 0
             )
-            with self.assertRaisesRegex(RuntimeError, "Could not delete disposable VM"):
-                launch.session("me/build")
+            with patch.object(launch.time, "sleep"):
+                with self.assertRaisesRegex(
+                    RuntimeError, "Could not delete disposable VM"
+                ):
+                    launch.session("me/build")
             self.assertEqual(
                 len(
                     [c for c in run.call_args_list if c.args[:2] == ("tart", "delete")]

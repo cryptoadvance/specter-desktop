@@ -8,6 +8,7 @@ import platform
 import re
 import signal
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -132,12 +133,22 @@ def session(repo):
         # A second signal must not interrupt teardown of a networked guest.
         previous_handlers = {
             sig: signal.signal(sig, signal.SIG_IGN)
-            for sig in (signal.SIGTERM, signal.SIGHUP)
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
         }
+        failing = sys.exc_info()[0] is not None
         try:
             if process and process.poll() is None:
                 try:
-                    run("tart", "stop", vm, "--timeout", "5", check=False, timeout=20)
+                    run(
+                        "tart",
+                        "stop",
+                        vm,
+                        "--timeout",
+                        "5",
+                        check=False,
+                        timeout=20,
+                        start_new_session=True,
+                    )
                     process.wait(timeout=20)
                 except subprocess.TimeoutExpired:
                     process.kill()
@@ -148,13 +159,30 @@ def session(repo):
                     # A stop can race guest shutdown; retry deletion once.
                     for attempt in range(2):
                         try:
-                            result = run("tart", "delete", vm, check=False, timeout=60)
+                            result = run(
+                                "tart",
+                                "delete",
+                                vm,
+                                check=False,
+                                timeout=60,
+                                start_new_session=True,
+                            )
                             if result.returncode == 0:
                                 break
                         except subprocess.TimeoutExpired:
                             pass
                         if attempt == 1:
-                            raise RuntimeError(f"Could not delete disposable VM {vm}")
+                            if failing:
+                                print(
+                                    f"Could not confirm deletion of {vm}; check tart list",
+                                    file=sys.stderr,
+                                )
+                            else:
+                                raise RuntimeError(
+                                    f"Could not delete disposable VM {vm}"
+                                )
+                        else:
+                            time.sleep(2)
             finally:
                 try:
                     if runner_id:
