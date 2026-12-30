@@ -12,25 +12,40 @@ public CI. Never register the workstation itself or use unreviewed PR code.
    brew install openai/tools/tart gh python
    ```
 
-   Have the administrator check [Softnet](https://github.com/cirruslabs/softnet)
-   installation and privileges before enabling it. Do not run this launcher as root.
+   Softnet needs root to set up `vmnet`. Set the SUID bit on the root-owned
+   binary rather than adding passwordless sudo: `/opt/homebrew` is writable by
+   the user, so a sudoers entry for it would hand root to anything running as
+   that user, while a replaced SUID binary loses the bit. Redo this after each
+   `brew upgrade softnet`. Do not run this launcher as root.
+
+   ```sh
+   bin=$(brew --prefix softnet)/bin/softnet
+   sudo chown root:wheel "$(readlink -f "$bin")"
+   sudo chmod u+s "$(readlink -f "$bin")"
+   ```
+
+   To keep VMs off the system disk, point `TART_HOME` at an APFS volume
+   (Tart's clones rely on APFS copy-on-write; exFAT turns each clone into a
+   full copy).
    No NAT fallback. Softnet restricts private IPv4 but can still allow gateway,
    inbound and public traffic. Require independent firewall controls blocking host
    services, work networks and VPN routes; verify these before using `--isolated`.
    That flag is your confirmation, **not** a firewall. If unsure, use a dedicated Mac.
-2. Use a trusted local macOS 15 image named `specter-sequoia` with the Tart guest
-   agent running as a non-root user. For example, set `IMAGE` to a reviewed
-   `ghcr.io/cirruslabs/macos-sequoia-base@sha256:...` reference with its actual digest:
+2. Build the local template `specter-sequoia` from a reviewed base image pinned
+   by digest (tested with `sha256:9221c8e5…49738`, macOS 15.7.7):
 
    ```sh
-   tart clone "${IMAGE:?set a reviewed image reference}" specter-sequoia
-   tart run specter-sequoia --no-clipboard --net-softnet
+   IMAGE=ghcr.io/cirruslabs/macos-sequoia-base@sha256:9221c8e58f8c16d20571fd17ea6ede7655cfb0256a9a5efc947bf81280949738 \
+     ./make-template.sh
    ```
 
-   In the guest change any default password, disable remote login and sharing,
-   check Xcode command line tools and install `brew install libusb python@3.10 node@22`.
-   Make Node 22 available on PATH (the example assumes Apple Silicon Homebrew).
-   Do not add accounts, secrets, wallets or a runner. Shut down the guest cleanly.
+   It disables SSH and screen sharing, installs `libusb python@3.10 node@22`
+   (the release job uses these instead of `setup-python`/`setup-node` on a
+   self-hosted runner), replaces the default `admin` password with a random one
+   stored in the host keychain and updates auto-login to match. The guest agent
+   is a LaunchAgent: changing the password without auto-login leaves the next
+   boot without a session and `tart exec` hangs. The script reboots once to
+   prove the agent comes back. Do not add accounts, secrets, wallets or a runner.
 3. From this directory try a fresh clone **without registration**:
 
    ```sh
@@ -69,9 +84,39 @@ API failure or forced exit, stop and delete **only** the printed `specter-…`
 clone with `tart stop NAME` and `tart delete NAME`, and remove its exact runner
 entry if still present. Cancel any pending workflow separately.
 
-Before attempting Desktop packaging, separately review the source SHA, run and
-both backend artifact IDs and hashes, then adapt `build-electron-macos` for an
-unsigned private workflow. Do not copy release privileges or publish test outputs.
+## Release fallback: Electron macOS job of a release run
+
+When GitHub's `macos-15` pool cannot take `Build Electron (macOS)` of a release
+run, a maintainer can build that one job here. It stays in the same run, so the
+specterd artifacts, `create-release`, `SHA256SUMS`, PyPI and Docker continue
+as usual. Only tags whose `release.yml` reads `vars.MACOS_ELECTRON_RUNS_ON`
+can be rescued this way.
+
+```sh
+./launch.py --isolated cryptoadvance/specter-desktop --release-run RUN_ID
+```
+
+`gh` needs repository admin rights (variables, runners, re-runs). The launcher:
+
+1. checks that `RUN_ID` is a tag push of `release.yml` and the Electron job has
+   not succeeded, then clones and prepares the VM;
+2. creates `MACOS_ELECTRON_RUNS_ON` holding a fresh `specter-mac-<uuid>` label
+   (refuses if the variable already exists), and re-runs the failed jobs if the
+   run has finished;
+3. deletes the variable as soon as the Electron job is queued for that label;
+4. refuses to start if any other job in the repository waits for the label;
+5. registers a one-job JIT runner with only that label, runs it, and checks
+   that the job really ran on this VM.
+
+Why a public repository is acceptable here: a runner takes any queued job that
+matches its labels, and fork PRs run their own workflow files. A label that did
+not exist when such a job was queued cannot match it, and the variable lives
+only until our job is queued. The job itself runs with `contents: read`, no
+persisted checkout token, no shared cache writes and no Apple secrets on a
+self-hosted runner. The output is unsigned.
+
+If the launcher is interrupted, check that `MACOS_ELECTRON_RUNS_ON` is gone
+(Settings → Secrets and variables → Actions → Variables) before anything else.
 
 Offline tests: `python3 -m unittest -v` here. They simulate VM and JIT operations;
 a real preflight and private smoke run are still required.

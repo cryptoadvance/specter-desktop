@@ -512,30 +512,45 @@ jobs:
     name: Build Electron (macOS)
     needs:
       - build-specterd-macos
-    runs-on: macos-15  # Apple Silicon; arm64-only app (Intel dropped, #2819)
+    # Apple Silicon; arm64-only app (Intel dropped, #2819). GitHub's macOS
+    # pool is sometimes unavailable for hours; utils/macos-runner/launch.py
+    # can then route this job to a disposable Tart VM via this variable.
+    runs-on: ${{ fromJSON(vars.MACOS_ELECTRON_RUNS_ON || '"macos-15"') }}
     timeout-minutes: 40
+    # Read-only: this job may run on a maintainer-attended self-hosted VM.
+    permissions:
+      contents: read
     env:
       HAVE_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - uses: actions/setup-node@v4
+        if: runner.environment == 'github-hosted'
         with:
           node-version: '22'
+
+      - name: Check self-hosted toolchain
+        if: runner.environment != 'github-hosted'
+        run: |
+          # The Tart template provides these; see utils/macos-runner/README.md.
+          python${{ env.PYTHON_VERSION }} --version
+          node -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
 
       - name: Install system dependencies
         run: brew install libusb
 
       - name: Install Python packages
         run: |
-          pip install virtualenv
-          virtualenv --python=python${{ env.PYTHON_VERSION }} .buildenv
+          python${{ env.PYTHON_VERSION }} -m venv .buildenv
           source .buildenv/bin/activate
           pip install -r requirements.txt --require-hashes
           pip install -e ".[test]"
@@ -548,6 +563,8 @@ jobs:
           path: ./release-artifacts
 
       - name: Cache Electron binaries
+        # No shared cache writes from a self-hosted VM.
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -557,7 +574,8 @@ jobs:
           restore-keys: electron-mac-
 
       - name: Import code signing certificate
-        if: env.HAVE_APPLE_CERT == 'true'
+        # Signing secrets never enter a self-hosted VM.
+        if: env.HAVE_APPLE_CERT == 'true' && runner.environment == 'github-hosted'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -625,7 +643,7 @@ jobs:
           "
           cd ../..
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE: ${{ runner.environment == 'github-hosted' && secrets.APPLE_CERTIFICATE_BASE64 || '' }}
 
       - name: Build Electron app
         run: |
@@ -647,9 +665,9 @@ jobs:
           cd ../..
         env:
           # electron-builder reads these for notarization
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ runner.environment == 'github-hosted' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.environment == 'github-hosted' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.environment == 'github-hosted' && secrets.APPLE_TEAM_ID || '' }}
 
       - name: Smoke test arm64 Electron package
         run: |

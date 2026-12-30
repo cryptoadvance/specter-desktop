@@ -14,6 +14,11 @@ import uuid
 from pathlib import Path
 
 TEMPLATE = "specter-sequoia"
+# Release mode: build-electron-macos reads its runs-on from this variable.
+VARIABLE = "MACOS_ELECTRON_RUNS_ON"
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
+ELECTRON_JOB = "Build Electron (macOS)"
+RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
 
 
 def run(*args, timeout=60, check=True, **kwargs):
@@ -46,12 +51,96 @@ def api(path, method="GET", data=None):
     return {}
 
 
-def check_repo(repo):
+def check_repo(repo, release=False):
+    """Smoke runs need a private repo. Release runs may use a public one:
+    the per-launch label and the queue check keep other jobs off the runner."""
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
         raise ValueError("Expected OWNER/REPO")
     info = api(f"repos/{repo}")
-    if info["visibility"] != "private" or info["full_name"].lower() != repo.lower():
-        raise ValueError("Only an exact, private GitHub repository is allowed")
+    if info["full_name"].lower() != repo.lower():
+        raise ValueError(f"{repo} resolves to {info['full_name']}; use the exact name")
+    if not release and info["visibility"] != "private":
+        raise ValueError("Smoke runs need an exact, private repository")
+
+
+def check_release_run(repo, run_id):
+    """Accept only a tag-push run of the release workflow."""
+    info = api(f"repos/{repo}/actions/runs/{run_id}")
+    if (
+        not info["path"].startswith(RELEASE_WORKFLOW)
+        or info["event"] != "push"
+        or not RELEASE_TAG.fullmatch(info["head_branch"] or "")
+    ):
+        raise ValueError(f"Run {run_id} is not a release tag run of {RELEASE_WORKFLOW}")
+    return info
+
+
+def electron_job(repo, run_id):
+    jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    matches = [j for j in jobs["jobs"] if j["name"] == ELECTRON_JOB]
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one '{ELECTRON_JOB}' job in run {run_id}")
+    return matches[0]
+
+
+def set_variable(repo, label):
+    path = f"repos/{repo}/actions/variables"
+    existing = api(f"{path}?per_page=30")
+    if any(v["name"] == VARIABLE for v in existing["variables"]):
+        raise RuntimeError(
+            f"{VARIABLE} already exists in {repo}; another launch may be running. "
+            "Delete it only if you are sure it is stale."
+        )
+    api(path, "POST", {"name": VARIABLE, "value": json.dumps([label])})
+
+
+def delete_variable(repo):
+    api(f"repos/{repo}/actions/variables/{VARIABLE}", "DELETE")
+
+
+def wait_for_queue(repo, run_id, label, timeout, min_attempt=1):
+    """Return the Electron job id once it waits for our label.
+
+    After a re-run the API briefly still lists the old attempt, so older
+    attempts are skipped. Jobs still waiting on `needs` have no labels yet."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = electron_job(repo, run_id)
+        if job["run_attempt"] < min_attempt:
+            time.sleep(15)
+            continue
+        if job["status"] == "completed":
+            raise RuntimeError(
+                f"'{ELECTRON_JOB}' completed ({job['conclusion']}) without our runner"
+            )
+        if job["status"] == "queued" and label in job["labels"]:
+            return job["id"]
+        if job["labels"] and label not in job["labels"]:
+            raise RuntimeError(
+                f"'{ELECTRON_JOB}' was queued for {job['labels']}, not {label}; "
+                f"does the tagged release.yml read vars.{VARIABLE}?"
+            )
+        time.sleep(15)
+    raise RuntimeError(f"'{ELECTRON_JOB}' not queued within {timeout // 60} minutes")
+
+
+def other_queued_jobs(repo, label, job_id):
+    """Ids of any other queued job asking for our label."""
+    others = []
+    for status in ("queued", "in_progress", "waiting", "pending", "requested"):
+        runs = api(f"repos/{repo}/actions/runs?status={status}&per_page=100")
+        for run_info in runs["workflow_runs"]:
+            jobs = api(
+                f"repos/{repo}/actions/runs/{run_info['id']}/jobs?filter=latest&per_page=100"
+            )
+            others += [
+                j["id"]
+                for j in jobs["jobs"]
+                if j["id"] != job_id
+                and j["status"] != "completed"
+                and label in j["labels"]
+            ]
+    return sorted(set(others))
 
 
 def boot(vm, process):
@@ -79,11 +168,47 @@ def boot(vm, process):
     raise RuntimeError("Tart guest agent not ready after 3 minutes")
 
 
-def session(repo):
+def release_handoff(repo, run_id, label, queue_timeout):
+    """Route the run's Electron job to our label; return its job id.
+
+    The variable exists only until the job is queued, so a job queued
+    earlier cannot match the label and a later one has seconds at most."""
+    info = check_release_run(repo, run_id)
+    if electron_job(repo, run_id)["conclusion"] == "success":
+        raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
+    min_attempt = info["run_attempt"]
+    set_variable(repo, label)
+    try:
+        if info["status"] == "completed":
+            api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
+            min_attempt += 1
+            print(f"Re-running failed jobs of run {run_id}", flush=True)
+        print(f"Waiting for '{ELECTRON_JOB}' to queue for {label}", flush=True)
+        job_id = wait_for_queue(repo, run_id, label, queue_timeout, min_attempt)
+    finally:
+        delete_variable(repo)
+    others = other_queued_jobs(repo, label, job_id)
+    if others:
+        raise RuntimeError(f"Other jobs {others} ask for {label}; refusing to start")
+    return job_id
+
+
+def check_job_ran_here(repo, job_id, vm):
+    job = api(f"repos/{repo}/actions/jobs/{job_id}")
+    if job.get("runner_name") != vm:
+        raise RuntimeError(
+            f"Job {job_id} ran on {job.get('runner_name')!r}, not {vm}; "
+            "this runner may have taken another job. Inspect Actions now."
+        )
+    print(f"Job {job_id} ran on {vm}: {job['status']} / {job['conclusion']}")
+
+
+def session(repo, release_run=None, queue_timeout=3 * 3600):
     vm = "specter-" + uuid.uuid4().hex[:12]
     print(f"Disposable VM / runner: {vm}", flush=True)
-    process = runner_id = None
+    process = runner_id = job_id = None
     path = f"repos/{repo}/actions/runners"
+    label = "specter-tart"
     clone_attempted = False
     try:
         clone_attempted = True
@@ -99,14 +224,17 @@ def session(repo):
         if not repo:
             print("Guest prepared. No GitHub registration requested.")
             return
-        check_repo(repo)
+        check_repo(repo, release=bool(release_run))
+        if release_run:
+            label = "specter-mac-" + uuid.uuid4().hex
+            job_id = release_handoff(repo, release_run, label, queue_timeout)
         jit = api(
             f"{path}/generate-jitconfig",
             "POST",
             {
                 "name": vm,
                 "runner_group_id": 1,
-                "labels": ["specter-tart"],
+                "labels": [label],
                 "work_folder": "_work",
             },
         )
@@ -128,7 +256,10 @@ def session(repo):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        print("Runner exited. Check the job result in GitHub Actions.")
+        if job_id:
+            check_job_ran_here(repo, job_id, vm)
+        else:
+            print("Runner exited. Check the job result in GitHub Actions.")
     finally:
         # A second signal must not interrupt teardown of a networked guest.
         previous_handlers = {
@@ -195,7 +326,22 @@ def session(repo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "repo", nargs="?", help="private OWNER/REPO; omit for VM preflight"
+        "repo",
+        nargs="?",
+        help="OWNER/REPO (private unless --release-run); omit for VM preflight",
+    )
+    parser.add_argument(
+        "--release-run",
+        type=int,
+        metavar="RUN_ID",
+        help="build this release run's Electron macOS job here (re-runs it if finished)",
+    )
+    parser.add_argument(
+        "--queue-timeout",
+        type=int,
+        default=180,
+        metavar="MINUTES",
+        help="how long to wait for the Electron job to queue (default 180)",
     )
     parser.add_argument(
         "--isolated",
@@ -210,11 +356,15 @@ def main():
         or not os.getuid()
     ):
         parser.error("Run as a non-root user on Apple Silicon macOS")
+    if args.release_run and not args.repo:
+        parser.error("--release-run needs OWNER/REPO")
     if args.repo:
-        check_repo(args.repo)
+        check_repo(args.repo, release=bool(args.release_run))
+    if args.release_run:
+        check_release_run(args.repo, args.release_run)
     with subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())]) as awake:
         try:
-            session(args.repo)
+            session(args.repo, args.release_run, args.queue_timeout * 60)
         finally:
             awake.terminate()
 

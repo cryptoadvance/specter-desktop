@@ -26,6 +26,208 @@ class TestRunner(unittest.TestCase):
             ):
                 launch.check_repo("me/build")
 
+    def test_release_mode_allows_public_but_not_renamed(self):
+        with patch.object(
+            launch,
+            "api",
+            return_value={"visibility": "public", "full_name": "me/build"},
+        ):
+            launch.check_repo("me/build", release=True)
+        with (
+            patch.object(
+                launch,
+                "api",
+                return_value={"visibility": "public", "full_name": "other/build"},
+            ),
+            self.assertRaises(ValueError),
+        ):
+            launch.check_repo("me/build", release=True)
+
+    def test_release_run_must_be_tag_push_of_release_workflow(self):
+        good = {
+            "path": ".github/workflows/release.yml",
+            "event": "push",
+            "head_branch": "v2.6.0-pre1",
+        }
+        bad = [
+            dict(good, path=".github/workflows/test.yml"),
+            dict(good, event="pull_request"),
+            dict(good, head_branch="master"),
+            dict(good, head_branch="v2.6.0; rm -rf"),
+        ]
+        with patch.object(launch, "api", return_value=good):
+            launch.check_release_run("me/build", 5)
+        for info in bad:
+            with (
+                self.subTest(info=info),
+                patch.object(launch, "api", return_value=info),
+                self.assertRaises(ValueError),
+            ):
+                launch.check_release_run("me/build", 5)
+
+    def test_existing_variable_is_never_overwritten(self):
+        with patch.object(
+            launch, "api", return_value={"variables": [{"name": launch.VARIABLE}]}
+        ) as api:
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
+                launch.set_variable("me/build", "specter-mac-x")
+            self.assertEqual(api.call_count, 1)
+
+
+def job(attempt, status, labels, conclusion=None, job_id=9):
+    return {
+        "jobs": [
+            {
+                "name": "Build specterd (macOS arm64)",
+                "id": 1,
+                "status": "completed",
+                "labels": ["macos-15"],
+            },
+            {
+                "name": launch.ELECTRON_JOB,
+                "id": job_id,
+                "run_attempt": attempt,
+                "status": status,
+                "labels": labels,
+                "conclusion": conclusion,
+            },
+        ]
+    }
+
+
+class TestReleaseHandoff(unittest.TestCase):
+    RUN = {
+        "path": ".github/workflows/release.yml",
+        "event": "push",
+        "head_branch": "v2.6.0-pre2",
+        "status": "completed",
+        "run_attempt": 2,
+    }
+
+    def handoff(self, responses):
+        calls = []
+
+        def api(path, method="GET", data=None):
+            calls.append((method, path, data))
+            for match, response in responses:
+                if match(method, path):
+                    return response() if callable(response) else response
+            raise AssertionError(f"unexpected {method} {path}")
+
+        with patch.object(launch, "api", side_effect=api), patch.object(
+            launch.time, "sleep"
+        ):
+            try:
+                return launch.release_handoff("me/build", 5, "L", 600), calls
+            except Exception as error:
+                error.calls = calls
+                raise
+
+    def test_rerun_skips_old_attempt_and_deletes_variable_once_queued(self):
+        polls = iter(
+            [
+                job(2, "completed", ["macos-15"], "cancelled"),  # before rerun
+                job(2, "completed", ["macos-15"], "cancelled"),  # stale after rerun
+                job(3, "queued", []),  # waiting on needs
+                job(3, "queued", ["L"]),
+            ]
+        )
+        job_id, calls = self.handoff(
+            [
+                (lambda m, p: p == "repos/me/build/actions/runs/5", self.RUN),
+                (
+                    lambda m, p: p.endswith("/runs/5/jobs?filter=latest&per_page=100"),
+                    lambda: next(polls),
+                ),
+                (lambda m, p: m == "GET" and "variables?" in p, {"variables": []}),
+                (lambda m, p: m in ("POST", "DELETE"), {}),
+                (lambda m, p: "actions/runs?status=" in p, {"workflow_runs": []}),
+            ]
+        )
+        self.assertEqual(job_id, 9)
+        writes = [(m, p) for m, p, _ in calls if m != "GET"]
+        self.assertEqual(
+            writes,
+            [
+                ("POST", "repos/me/build/actions/variables"),
+                ("POST", "repos/me/build/actions/runs/5/rerun-failed-jobs"),
+                ("DELETE", f"repos/me/build/actions/variables/{launch.VARIABLE}"),
+            ],
+        )
+        value = [d for m, p, d in calls if p.endswith("/variables")][0]["value"]
+        self.assertEqual(value, '["L"]')
+
+    def test_other_queued_job_with_label_refuses_after_deleting_variable(self):
+        other_run = {"workflow_runs": [{"id": 77}]}
+        with self.assertRaisesRegex(RuntimeError, r"Other jobs \[4\]") as error:
+            self.handoff(
+                [
+                    (
+                        lambda m, p: p == "repos/me/build/actions/runs/5",
+                        dict(self.RUN, status="in_progress"),
+                    ),
+                    (
+                        lambda m, p: p.endswith(
+                            "/runs/5/jobs?filter=latest&per_page=100"
+                        ),
+                        job(2, "queued", ["L"]),
+                    ),
+                    (
+                        lambda m, p: p.endswith(
+                            "/runs/77/jobs?filter=latest&per_page=100"
+                        ),
+                        job(1, "queued", ["L"], job_id=4),
+                    ),
+                    (lambda m, p: m == "GET" and "variables?" in p, {"variables": []}),
+                    (lambda m, p: m in ("POST", "DELETE"), {}),
+                    (lambda m, p: "status=queued" in p, other_run),
+                    (lambda m, p: "actions/runs?status=" in p, {"workflow_runs": []}),
+                ]
+            )
+        methods = [m for m, _, _ in error.exception.calls]
+        self.assertNotIn("POST", methods[methods.index("POST") + 1 :])  # no rerun
+        self.assertIn("DELETE", methods)
+
+    def test_job_routed_elsewhere_fails_and_still_deletes_variable(self):
+        with self.assertRaisesRegex(
+            RuntimeError, "does the tagged release.yml"
+        ) as error:
+            self.handoff(
+                [
+                    (
+                        lambda m, p: p == "repos/me/build/actions/runs/5",
+                        dict(self.RUN, status="in_progress"),
+                    ),
+                    (
+                        lambda m, p: p.endswith(
+                            "/runs/5/jobs?filter=latest&per_page=100"
+                        ),
+                        job(2, "queued", ["macos-15"]),
+                    ),
+                    (lambda m, p: m == "GET" and "variables?" in p, {"variables": []}),
+                    (lambda m, p: m in ("POST", "DELETE"), {}),
+                ]
+            )
+        self.assertEqual(error.exception.calls[-1][0], "DELETE")
+
+    def test_succeeded_job_is_not_rebuilt(self):
+        with self.assertRaisesRegex(RuntimeError, "already succeeded") as error:
+            self.handoff(
+                [
+                    (lambda m, p: p == "repos/me/build/actions/runs/5", self.RUN),
+                    (
+                        lambda m, p: "/jobs?" in p,
+                        job(2, "completed", ["macos-15"], "success"),
+                    ),
+                ]
+            )
+        self.assertTrue(all(m == "GET" for m, _, _ in error.exception.calls))
+
+    def test_runner_that_took_another_job_is_reported(self):
+        with patch.object(launch, "api", return_value={"runner_name": "someone-else"}):
+            with self.assertRaisesRegex(RuntimeError, "may have taken another job"):
+                launch.check_job_ran_here("me/build", 9, "specter-abc")
+
     def test_lifecycle(self):
         for error in [None, subprocess.TimeoutExpired("guest", 1), KeyboardInterrupt()]:
             with (
