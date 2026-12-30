@@ -206,8 +206,14 @@ jobs:
 
   build-specterd-macos:
     name: Build specterd (macOS ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    # GitHub's macOS pool is sometimes unavailable for hours (#2819);
+    # utils/macos-runner/launch.py can then route the macOS jobs to
+    # disposable Tart VMs through this variable on a re-run.
+    runs-on: ${{ vars.MACOS_RUNS_ON && fromJSON(vars.MACOS_RUNS_ON) || matrix.runner }}
     timeout-minutes: 45
+    # Read-only: this job may run on a maintainer-attended self-hosted VM.
+    permissions:
+      contents: read
     strategy:
       matrix:
         # Apple Silicon only. Intel macOS was dropped: GitHub's macos-15-intel
@@ -222,18 +228,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Check self-hosted toolchain
+        if: runner.environment != 'github-hosted'
+        run: |
+          # The Tart template provides it; see utils/macos-runner/README.md.
+          python${{ env.PYTHON_VERSION }} --version
 
       - name: Install system dependencies
         run: brew install libusb
 
       - name: Install and build
         run: |
-          pip install virtualenv
-          virtualenv --python=python${{ env.PYTHON_VERSION }} .buildenv
+          python${{ env.PYTHON_VERSION }} -m venv .buildenv
           source .buildenv/bin/activate
           pip install -r requirements.txt --require-hashes
           pip install -e ".[test]"
@@ -512,10 +525,9 @@ jobs:
     name: Build Electron (macOS)
     needs:
       - build-specterd-macos
-    # Apple Silicon; arm64-only app (Intel dropped, #2819). GitHub's macOS
-    # pool is sometimes unavailable for hours; utils/macos-runner/launch.py
-    # can then route this job to a disposable Tart VM via this variable.
-    runs-on: ${{ fromJSON(vars.MACOS_ELECTRON_RUNS_ON || '"macos-15"') }}
+    # Apple Silicon; arm64-only app (Intel dropped). Same Tart fallback as
+    # build-specterd-macos (#2819).
+    runs-on: ${{ fromJSON(vars.MACOS_RUNS_ON || '"macos-15"') }}
     timeout-minutes: 40
     # Read-only: this job may run on a maintainer-attended self-hosted VM.
     permissions:

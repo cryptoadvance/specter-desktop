@@ -14,10 +14,12 @@ import uuid
 from pathlib import Path
 
 TEMPLATE = "specter-sequoia"
-# Release mode: build-electron-macos reads its runs-on from this variable.
-VARIABLE = "MACOS_ELECTRON_RUNS_ON"
+# Release mode: the macOS jobs of release.yml read their runs-on from this.
+VARIABLE = "MACOS_RUNS_ON"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
-ELECTRON_JOB = "Build Electron (macOS)"
+# In `needs` order; one disposable VM per job, one after the other.
+MACOS_JOBS = ("Build specterd (macOS arm64)", "Build Electron (macOS)")
+ELECTRON_JOB = MACOS_JOBS[-1]
 RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
 
 
@@ -75,14 +77,17 @@ def check_release_run(repo, run_id):
     return info
 
 
-def electron_job(repo, run_id):
-    """The run's Electron job, or None while it still waits on `needs`
-    (GitHub lists a job only once its dependencies have finished)."""
+def macos_jobs(repo, run_id):
+    """The run's macOS jobs by name. GitHub lists a job only once its `needs`
+    have finished, so the Electron job may be missing for a while."""
     jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
-    matches = [j for j in jobs["jobs"] if j["name"] == ELECTRON_JOB]
-    if len(matches) > 1:
-        raise RuntimeError(f"Expected one '{ELECTRON_JOB}' job in run {run_id}")
-    return matches[0] if matches else None
+    found = {}
+    for job in jobs["jobs"]:
+        if job["name"] in MACOS_JOBS:
+            if job["name"] in found:
+                raise RuntimeError(f"Expected one '{job['name']}' job in run {run_id}")
+            found[job["name"]] = job
+    return found
 
 
 def set_variable(repo, label):
@@ -100,30 +105,35 @@ def delete_variable(repo):
     api(f"repos/{repo}/actions/variables/{VARIABLE}", "DELETE")
 
 
-def wait_for_queue(repo, run_id, label, timeout, min_attempt=1):
-    """Return the Electron job id once it waits for our label.
+def next_job(repo, run_id, label, timeout, attempt):
+    """Return the next macOS job of `attempt` waiting for our label, or None
+    once this attempt's Electron job has completed.
 
-    After a re-run the API briefly still lists the old attempt, so older
-    attempts are skipped. Jobs still waiting on `needs` are not listed yet."""
+    Jobs from earlier attempts (kept, not re-run, or still listed right
+    after the re-run) are ignored."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        job = electron_job(repo, run_id)
-        if job is None or job["run_attempt"] < min_attempt:
-            time.sleep(15)
-            continue
-        if job["status"] == "completed":
-            raise RuntimeError(
-                f"'{ELECTRON_JOB}' completed ({job['conclusion']}) without our runner"
-            )
-        if job["status"] == "queued" and label in job["labels"]:
-            return job["id"]
-        if job["labels"] and label not in job["labels"]:
-            raise RuntimeError(
-                f"'{ELECTRON_JOB}' was queued for {job['labels']}, not {label}; "
-                f"does the tagged release.yml read vars.{VARIABLE}?"
-            )
+        current = {
+            name: job
+            for name, job in macos_jobs(repo, run_id).items()
+            if job["run_attempt"] >= attempt
+        }
+        for name in MACOS_JOBS:
+            job = current.get(name)
+            if not job or job["status"] == "completed":
+                continue
+            if job["status"] == "queued" and label in job["labels"]:
+                return job
+            if job["labels"] and label not in job["labels"]:
+                raise RuntimeError(
+                    f"'{name}' was queued for {job['labels']}, not {label}; "
+                    f"does the tagged release.yml read vars.{VARIABLE}?"
+                )
+        electron = current.get(ELECTRON_JOB)
+        if electron and electron["status"] == "completed":
+            return None
         time.sleep(15)
-    raise RuntimeError(f"'{ELECTRON_JOB}' not queued within {timeout // 60} minutes")
+    raise RuntimeError(f"No macOS job queued within {timeout // 60} minutes")
 
 
 def other_queued_jobs(repo, label, job_id):
@@ -179,9 +189,9 @@ def wait_for_attempt(repo, run_id, attempt, timeout=120):
     raise RuntimeError(f"Run {run_id} attempt {attempt} did not start")
 
 
-def release_handoff(repo, run_id, label, queue_timeout):
-    """Re-run the failed jobs with the Electron job routed to our label;
-    return its job id once it is queued.
+def release_handoff(repo, run_id, label):
+    """Re-run the failed jobs with the macOS jobs routed to our label;
+    return the new attempt number.
 
     GitHub reads `vars` when an attempt starts (setting the variable during
     a running attempt has no effect), so only finished runs are accepted and
@@ -193,11 +203,11 @@ def release_handoff(repo, run_id, label, queue_timeout):
             f"Run {run_id} is {info['status']}; wait until it has finished "
             "(vars are read when an attempt starts, not mid-run)"
         )
-    job = electron_job(repo, run_id)
-    if job and job["conclusion"] == "success":
-        raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
-    if not job:
+    electron = macos_jobs(repo, run_id).get(ELECTRON_JOB)
+    if not electron:
         raise RuntimeError(f"Run {run_id} finished without a '{ELECTRON_JOB}' job")
+    if electron["conclusion"] == "success":
+        raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
     attempt = info["run_attempt"] + 1
     set_variable(repo, label)
     try:
@@ -206,8 +216,7 @@ def release_handoff(repo, run_id, label, queue_timeout):
     finally:
         delete_variable(repo)
     print(f"Re-running failed jobs of run {run_id} (attempt {attempt})", flush=True)
-    print(f"Waiting for '{ELECTRON_JOB}' to queue for {label}", flush=True)
-    return wait_for_queue(repo, run_id, label, queue_timeout, attempt)
+    return attempt
 
 
 def check_job_ran_here(repo, job_id, vm):
@@ -218,21 +227,19 @@ def check_job_ran_here(repo, job_id, vm):
             "this runner may have taken another job. Inspect Actions now."
         )
     print(f"Job {job_id} ran on {vm}: {job['status']} / {job['conclusion']}")
+    if job["conclusion"] != "success":
+        raise RuntimeError(f"Job {job_id} {job['conclusion']}; see GitHub Actions")
 
 
-def session(repo, release_run=None, queue_timeout=3 * 3600):
+def vm_job(repo, label="specter-tart", job_id=None):
+    """One disposable VM serving at most one job. Without `repo` it only
+    prepares the guest (preflight); with `job_id` it checks the job ran here."""
     vm = "specter-" + uuid.uuid4().hex[:12]
     print(f"Disposable VM / runner: {vm}", flush=True)
-    process = runner_id = job_id = None
+    process = runner_id = None
     path = f"repos/{repo}/actions/runners"
-    label = "specter-tart"
-    clone_attempted = job_done = False
+    clone_attempted = False
     try:
-        if release_run:
-            # Hand off first: the VM is only booted once the job waits for it.
-            check_repo(repo, release=True)
-            label = "specter-mac-" + uuid.uuid4().hex
-            job_id = release_handoff(repo, release_run, label, queue_timeout)
         clone_attempted = True
         run("tart", "clone", TEMPLATE, vm, timeout=300)
         process = subprocess.Popen(
@@ -284,7 +291,6 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
         )
         if job_id:
             check_job_ran_here(repo, job_id, vm)
-            job_done = True
         else:
             print("Runner exited. Check the job result in GitHub Actions.")
     finally:
@@ -346,19 +352,38 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
                     if runner_id:
                         api(f"{path}/{runner_id}", "DELETE")
                 finally:
-                    try:
-                        if job_id and not job_done:
-                            # Nothing else will ever take the single-use label;
-                            # without this the job waits 24 h. Cancel so the
-                            # run can simply be re-run.
-                            api(
-                                f"repos/{repo}/actions/runs/{release_run}/cancel",
-                                "POST",
-                            )
-                            print(f"Cancelled run {release_run}", file=sys.stderr)
-                    finally:
-                        for sig, handler in previous_handlers.items():
-                            signal.signal(sig, handler)
+                    for sig, handler in previous_handlers.items():
+                        signal.signal(sig, handler)
+
+
+def session(repo, release_run=None, queue_timeout=3 * 3600):
+    if not release_run:
+        return vm_job(repo)
+    check_repo(repo, release=True)
+    label = "specter-mac-" + uuid.uuid4().hex
+    attempt = release_handoff(repo, release_run, label)
+    done = False
+    try:
+        # Each VM is booted only once its job waits for the label.
+        while True:
+            print(f"Waiting for a macOS job queued for {label}", flush=True)
+            job = next_job(repo, release_run, label, queue_timeout, attempt)
+            if job is None:
+                break
+            print(f"'{job['name']}' (job {job['id']}) is queued", flush=True)
+            vm_job(repo, label, job["id"])
+        done = True
+        print(f"All macOS jobs of run {release_run} built here.")
+    finally:
+        if not done:
+            # Nothing else will ever take the single-use label; without this
+            # the next job waits 24 h. Cancel so the run can be re-run later.
+            previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                api(f"repos/{repo}/actions/runs/{release_run}/cancel", "POST")
+                print(f"Cancelled run {release_run}", file=sys.stderr)
+            finally:
+                signal.signal(signal.SIGINT, previous)
 
 
 def main():
@@ -372,14 +397,14 @@ def main():
         "--release-run",
         type=int,
         metavar="RUN_ID",
-        help="build this release run's Electron macOS job here (re-runs it if finished)",
+        help="re-run this finished release run with its macOS jobs built here",
     )
     parser.add_argument(
         "--queue-timeout",
         type=int,
         default=180,
         metavar="MINUTES",
-        help="how long to wait for the Electron job to queue (default 180)",
+        help="how long to wait for each macOS job to queue (default 180)",
     )
     parser.add_argument(
         "--isolated",

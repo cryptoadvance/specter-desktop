@@ -75,81 +75,102 @@ class TestRunner(unittest.TestCase):
             self.assertEqual(api.call_count, 1)
 
 
-def job(attempt, status, labels, conclusion=None, job_id=9):
-    return {
-        "jobs": [
+SPECTERD, ELECTRON = launch.MACOS_JOBS
+
+
+def jobs(*entries):
+    """entries: (name, attempt, status, labels[, conclusion[, id]])"""
+    out = []
+    for i, (name, attempt, status, labels, *rest) in enumerate(entries):
+        out.append(
             {
-                "name": "Build specterd (macOS arm64)",
-                "id": 1,
-                "status": "completed",
-                "labels": ["macos-15"],
-            },
-            {
-                "name": launch.ELECTRON_JOB,
-                "id": job_id,
+                "name": name,
+                "id": rest[1] if len(rest) > 1 else 10 + i,
                 "run_attempt": attempt,
                 "status": status,
                 "labels": labels,
-                "conclusion": conclusion,
-            },
+                "conclusion": rest[0] if rest else None,
+            }
+        )
+    return {
+        "jobs": [
+            {
+                "name": "Build pip package",
+                "id": 1,
+                "status": "completed",
+                "labels": ["ubuntu-latest"],
+                "run_attempt": 1,
+            }
         ]
+        + out
     }
+
+
+FAILED = jobs(
+    (SPECTERD, 1, "completed", ["macos-15"], "cancelled"),
+    (ELECTRON, 1, "completed", ["macos-15"], "skipped"),
+)
+RUN = {
+    "path": ".github/workflows/release.yml",
+    "event": "push",
+    "head_branch": "v2.6.0-pre2",
+    "status": "completed",
+    "run_attempt": 1,
+}
+JOBS = "/runs/5/jobs?filter=latest&per_page=100"
+
+
+def fake_api(responses, run=RUN, attempt_starts=True):
+    """Scripted gh api: the run's attempt increases once re-run is POSTed."""
+    calls = []
+    state = {"attempt": run["run_attempt"]}
+
+    def api(path, method="GET", data=None):
+        calls.append((method, path, data))
+        if path.endswith("/rerun-failed-jobs") and attempt_starts:
+            state["attempt"] += 1
+        if path == "repos/me/build/actions/runs/5":
+            return dict(run, run_attempt=state["attempt"])
+        if method == "GET" and "variables?" in path:
+            return {"variables": []}
+        if method in ("POST", "DELETE"):
+            return {}
+        for match, response in responses:
+            if match(method, path):
+                return response() if callable(response) else response
+        raise AssertionError(f"unexpected {method} {path}")
+
+    return api, calls
+
+
+class FastClock:
+    def __enter__(self):
+        clock = itertools.count(0, 50)
+        self.patches = [
+            patch.object(launch.time, "sleep"),
+            patch.object(launch.time, "monotonic", side_effect=lambda: next(clock)),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def __exit__(self, *_):
+        for p in self.patches:
+            p.stop()
 
 
 class TestReleaseHandoff(unittest.TestCase):
-    RUN = {
-        "path": ".github/workflows/release.yml",
-        "event": "push",
-        "head_branch": "v2.6.0-pre2",
-        "status": "completed",
-        "run_attempt": 2,
-    }
-
-    def handoff(self, responses, attempts=None):
-        calls = []
-        state = {"attempt": self.RUN["run_attempt"]}
-
-        def api(path, method="GET", data=None):
-            calls.append((method, path, data))
-            if path.endswith("/rerun-failed-jobs") and attempts is None:
-                state["attempt"] += 1
-            if path == "repos/me/build/actions/runs/5":
-                return dict(self.RUN_OVERRIDE, run_attempt=state["attempt"])
-            for match, response in responses:
-                if match(method, path):
-                    return response() if callable(response) else response
-            raise AssertionError(f"unexpected {method} {path}")
-
-        clock = itertools.count(0, 50)
-        with patch.object(launch, "api", side_effect=api), patch.object(
-            launch.time, "sleep"
-        ), patch.object(launch.time, "monotonic", side_effect=lambda: next(clock)):
+    def handoff(self, responses, **kwargs):
+        api, calls = fake_api(responses, **kwargs)
+        with patch.object(launch, "api", side_effect=api), FastClock():
             try:
-                return launch.release_handoff("me/build", 5, "L", 600), calls
+                return launch.release_handoff("me/build", 5, "L"), calls
             except Exception as error:
                 error.calls = calls
                 raise
 
-    RUN_OVERRIDE = RUN
-    JOBS = "/runs/5/jobs?filter=latest&per_page=100"
-    WRITES = [
-        (lambda m, p: m == "GET" and "variables?" in p, {"variables": []}),
-        (lambda m, p: m in ("POST", "DELETE"), {}),
-    ]
-
     def test_variable_lives_only_until_new_attempt_exists(self):
-        polls = iter(
-            [
-                job(2, "completed", ["macos-15"], "cancelled"),  # pre-check
-                job(2, "completed", ["macos-15"], "cancelled"),  # stale
-                {"jobs": job(3, "queued", [])["jobs"][:1]},  # waits on needs
-                job(3, "queued", ["L"]),
-            ]
-        )
-        job_id, calls = self.handoff(
-            [(lambda m, p: p.endswith(self.JOBS), lambda: next(polls))] + self.WRITES
-        )
-        self.assertEqual(job_id, 9)
+        attempt, calls = self.handoff([(lambda m, p: p.endswith(JOBS), FAILED)])
+        self.assertEqual(attempt, 2)
         writes = [(m, p) for m, p, _ in calls if m != "GET"]
         self.assertEqual(
             writes,
@@ -159,68 +180,151 @@ class TestReleaseHandoff(unittest.TestCase):
                 ("DELETE", f"repos/me/build/actions/variables/{launch.VARIABLE}"),
             ],
         )
-        paths = [p for _, p, _ in calls]
-        deleted = paths.index(f"repos/me/build/actions/variables/{launch.VARIABLE}")
-        polled = [i for i, p in enumerate(paths) if p.endswith(self.JOBS)]
-        self.assertEqual(len([i for i in polled if i < deleted]), 1)  # pre-check only
         value = [d for m, p, d in calls if p.endswith("/variables")][0]["value"]
         self.assertEqual(value, '["L"]')
 
     def test_running_run_is_refused_without_writes(self):
-        self.RUN_OVERRIDE = dict(self.RUN, status="in_progress")
         with self.assertRaisesRegex(RuntimeError, "wait until it has finished") as e:
-            self.handoff(self.WRITES)
+            self.handoff([], run=dict(RUN, status="in_progress"))
         self.assertTrue(all(m == "GET" for m, _, _ in e.exception.calls))
 
     def test_attempt_that_never_starts_still_deletes_variable(self):
         with self.assertRaisesRegex(RuntimeError, "did not start") as error:
             self.handoff(
-                [
-                    (
-                        lambda m, p: p.endswith(self.JOBS),
-                        job(2, "completed", ["macos-15"], "cancelled"),
-                    )
-                ]
-                + self.WRITES,
-                attempts="stuck",
+                [(lambda m, p: p.endswith(JOBS), FAILED)], attempt_starts=False
             )
         self.assertEqual(error.exception.calls[-1][0], "DELETE")
 
-    def test_job_routed_elsewhere_fails_with_hint(self):
-        polls = iter(
+    def test_finished_run_without_electron_job_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "finished without"):
+            self.handoff([(lambda m, p: p.endswith(JOBS), jobs())])
+
+    def test_succeeded_electron_job_is_not_rebuilt(self):
+        done = jobs((ELECTRON, 1, "completed", ["macos-15"], "success"))
+        with self.assertRaisesRegex(RuntimeError, "already succeeded") as error:
+            self.handoff([(lambda m, p: p.endswith(JOBS), done)])
+        self.assertTrue(all(m == "GET" for m, _, _ in error.exception.calls))
+
+
+class TestNextJob(unittest.TestCase):
+    def next_jobs(self, polls):
+        polls = iter(polls)
+        api, _ = fake_api([(lambda m, p: p.endswith(JOBS), lambda: next(polls))])
+        with patch.object(launch, "api", side_effect=api), FastClock():
+            return launch.next_job("me/build", 5, "L", 3600, 2)
+
+    def test_serves_specterd_first_and_ignores_stale_attempt(self):
+        job = self.next_jobs(
             [
-                job(2, "completed", ["macos-15"], "cancelled"),
-                job(3, "queued", ["macos-15"]),
+                FAILED,  # old attempt still listed
+                jobs(
+                    (SPECTERD, 2, "queued", ["L"]),
+                    (ELECTRON, 1, "completed", ["macos-15"], "skipped"),
+                ),
             ]
         )
-        with self.assertRaisesRegex(RuntimeError, "does the tagged release.yml"):
-            self.handoff(
-                [(lambda m, p: p.endswith(self.JOBS), lambda: next(polls))]
-                + self.WRITES
-            )
+        self.assertEqual(job["name"], SPECTERD)
 
-    def test_failure_after_handoff_cancels_run(self):
-        # The job waits for a label nothing else will serve; cancel it.
-        with (
-            patch.object(launch, "check_repo"),
-            patch.object(launch, "release_handoff", return_value=9),
-            patch.object(launch, "api") as api,
-            patch.object(launch, "run") as run,
-            patch.object(launch.time, "sleep"),
-        ):
-            run.side_effect = [
-                subprocess.TimeoutExpired("tart clone", 300),
-                Mock(returncode=0),
+    def test_waits_for_electron_to_be_listed(self):
+        job = self.next_jobs(
+            [
+                jobs(
+                    (SPECTERD, 2, "completed", ["L"], "success")
+                ),  # Electron not listed yet
+                jobs(
+                    (SPECTERD, 2, "completed", ["L"], "success"),
+                    (ELECTRON, 2, "queued", ["L"]),
+                ),
             ]
-            with self.assertRaises(subprocess.TimeoutExpired):
-                launch.session("me/build", release_run=5)
-            api.assert_called_once_with("repos/me/build/actions/runs/5/cancel", "POST")
+        )
+        self.assertEqual(job["name"], ELECTRON)
 
-    def test_successful_job_does_not_cancel_run(self):
+    def test_kept_specterd_from_earlier_attempt_is_not_served(self):
+        job = self.next_jobs(
+            [
+                jobs(
+                    (SPECTERD, 1, "completed", ["macos-15"], "success"),
+                    (ELECTRON, 2, "queued", ["L"]),
+                )
+            ]
+        )
+        self.assertEqual(job["name"], ELECTRON)
+
+    def test_returns_none_once_electron_completed(self):
+        self.assertIsNone(
+            self.next_jobs(
+                [
+                    jobs(
+                        (SPECTERD, 2, "completed", ["L"], "success"),
+                        (ELECTRON, 2, "completed", ["L"], "success"),
+                    )
+                ]
+            )
+        )
+
+    def test_job_routed_elsewhere_fails_with_hint(self):
+        with self.assertRaisesRegex(RuntimeError, "does the tagged release.yml"):
+            self.next_jobs([jobs((SPECTERD, 2, "queued", ["macos-15"]))])
+
+
+class TestReleaseSession(unittest.TestCase):
+    def session(self, served, fail_on=None):
+        queue = iter(served + [None])
+        ran = []
+
+        def vm_job(repo, label, job_id):
+            ran.append(job_id)
+            if job_id == fail_on:
+                raise RuntimeError("job failed")
+
         with (
             patch.object(launch, "check_repo"),
-            patch.object(launch, "release_handoff", return_value=9),
-            patch.object(launch, "other_queued_jobs", return_value=[]),
+            patch.object(launch, "release_handoff", return_value=2),
+            patch.object(launch, "next_job", side_effect=lambda *a: next(queue)),
+            patch.object(launch, "vm_job", side_effect=vm_job),
+            patch.object(launch, "api") as api,
+        ):
+            try:
+                launch.session("me/build", release_run=5)
+            finally:
+                self.ran, self.api = ran, api
+
+    def test_one_vm_per_macos_job_in_order(self):
+        self.session([{"name": SPECTERD, "id": 11}, {"name": ELECTRON, "id": 12}])
+        self.assertEqual(self.ran, [11, 12])
+        self.api.assert_not_called()
+
+    def test_failure_cancels_run_and_stops(self):
+        with self.assertRaisesRegex(RuntimeError, "job failed"):
+            self.session(
+                [{"name": SPECTERD, "id": 11}, {"name": ELECTRON, "id": 12}], fail_on=11
+            )
+        self.assertEqual(self.ran, [11])
+        self.api.assert_called_once_with("repos/me/build/actions/runs/5/cancel", "POST")
+
+
+class TestVm(unittest.TestCase):
+    def test_runner_that_took_another_job_is_reported(self):
+        with patch.object(launch, "api", return_value={"runner_name": "someone-else"}):
+            with self.assertRaisesRegex(RuntimeError, "may have taken another job"):
+                launch.check_job_ran_here("me/build", 9, "specter-abc")
+
+    def test_failed_job_is_reported(self):
+        with patch.object(
+            launch,
+            "api",
+            return_value={
+                "runner_name": "specter-abc",
+                "status": "completed",
+                "conclusion": "failure",
+            },
+        ):
+            with self.assertRaisesRegex(RuntimeError, "failure"):
+                launch.check_job_ran_here("me/build", 9, "specter-abc")
+
+    def test_release_vm_checks_queue_and_registers_only_our_label(self):
+        with (
+            patch.object(launch, "other_queued_jobs", return_value=[]) as others,
             patch.object(launch, "check_job_ran_here"),
             patch.object(launch, "boot"),
             patch.object(launch, "run", return_value=Mock(returncode=0)),
@@ -229,50 +333,36 @@ class TestReleaseHandoff(unittest.TestCase):
         ):
             start.return_value.poll.return_value = None
             api.return_value = {"runner": {"id": 71}, "encoded_jit_config": "x"}
-            launch.session("me/build", release_run=5)
-            self.assertNotIn("cancel", str(api.call_args_list))
+            launch.vm_job("me/build", "specter-mac-x", 12)
+            others.assert_called_once_with("me/build", "specter-mac-x", 12)
             jit = [c for c in api.call_args_list if "jitconfig" in c.args[0]][0]
-            self.assertTrue(jit.args[2]["labels"][0].startswith("specter-mac-"))
+            self.assertEqual(jit.args[2]["labels"], ["specter-mac-x"])
 
-    def test_other_queued_job_with_label_is_found(self):
+    def test_other_queued_job_with_label_refuses(self):
+        with (
+            patch.object(launch, "other_queued_jobs", return_value=[4]),
+            patch.object(launch, "boot"),
+            patch.object(launch, "run", return_value=Mock(returncode=0)),
+            patch.object(launch.subprocess, "Popen") as start,
+            patch.object(launch, "api") as api,
+        ):
+            start.return_value.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, r"Other jobs \[4\]"):
+                launch.vm_job("me/build", "specter-mac-x", 12)
+            self.assertNotIn("jitconfig", str(api.call_args_list))
+
+    def test_other_queued_jobs_finds_foreign_job_with_label(self):
         def api(path, method="GET", data=None):
             if "status=queued" in path:
                 return {"workflow_runs": [{"id": 77}, {"id": 5}]}
             if "actions/runs?status=" in path:
                 return {"workflow_runs": []}
             if "/runs/77/" in path:
-                return job(1, "queued", ["L"], job_id=4)
-            return job(3, "queued", ["L"])
+                return jobs((SPECTERD, 1, "queued", ["L"], None, 4))
+            return jobs((SPECTERD, 2, "queued", ["L"], None, 9))
 
         with patch.object(launch, "api", side_effect=api):
             self.assertEqual(launch.other_queued_jobs("me/build", "L", 9), [4])
-
-    def test_finished_run_without_electron_job_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, "finished without"):
-            self.handoff(
-                [
-                    (lambda m, p: p == "repos/me/build/actions/runs/5", self.RUN),
-                    (lambda m, p: "/jobs?" in p, {"jobs": []}),
-                ]
-            )
-
-    def test_succeeded_job_is_not_rebuilt(self):
-        with self.assertRaisesRegex(RuntimeError, "already succeeded") as error:
-            self.handoff(
-                [
-                    (lambda m, p: p == "repos/me/build/actions/runs/5", self.RUN),
-                    (
-                        lambda m, p: "/jobs?" in p,
-                        job(2, "completed", ["macos-15"], "success"),
-                    ),
-                ]
-            )
-        self.assertTrue(all(m == "GET" for m, _, _ in error.exception.calls))
-
-    def test_runner_that_took_another_job_is_reported(self):
-        with patch.object(launch, "api", return_value={"runner_name": "someone-else"}):
-            with self.assertRaisesRegex(RuntimeError, "may have taken another job"):
-                launch.check_job_ran_here("me/build", 9, "specter-abc")
 
     def test_lifecycle(self):
         for error in [None, subprocess.TimeoutExpired("guest", 1), KeyboardInterrupt()]:
