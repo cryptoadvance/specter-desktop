@@ -1,5 +1,11 @@
 # Release Notes
 
+## v2.6.0 (unreleased)
+
+### Upgrade notes
+
+- The macOS desktop app is now Apple Silicon only. Intel Macs no longer get a DMG or an `osx_x64` specterd: GitHub's Intel macOS runners repeatedly could not take the build and blocked whole releases. On an Intel Mac, install the pip package (`pip install cryptoadvance.specter`) or use Docker. #2819
+
 ## v2.5.0 December 10, 2026
 
 This release moves Specter onto Flask 3, updates the desktop app to Electron 42, and stops wallets on unsupported chains such as testnet4 from generating wrong addresses.
