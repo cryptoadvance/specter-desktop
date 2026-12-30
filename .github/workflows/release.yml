@@ -550,12 +550,16 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check self-hosted toolchain
+      - name: Use self-hosted toolchain
         if: runner.environment != 'github-hosted'
         run: |
           # The Tart template provides these; see utils/macos-runner/README.md.
+          # Its Homebrew also links a newer node into /opt/homebrew/bin, so put
+          # the keg-only node@22 first for this and all later steps.
+          NODE22="$(brew --prefix node@22)/bin"
+          echo "$NODE22" >> "$GITHUB_PATH"
           python${{ env.PYTHON_VERSION }} --version
-          node -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
+          "$NODE22/node" -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
 
       - name: Install system dependencies
         run: brew install libusb
