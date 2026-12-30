@@ -96,24 +96,31 @@ can be rescued this way.
 ./launch.py --isolated cryptoadvance/specter-desktop --release-run RUN_ID
 ```
 
-`gh` needs repository admin rights (variables, runners, re-runs). The launcher:
+`gh` needs repository admin rights (variables, runners, re-runs). Wait until
+the run has **finished** (failed or cancelled): GitHub reads `vars` when an
+attempt starts, so setting the variable during a running attempt has no effect
+(observed on a fork: the job kept `macos-15`). The launcher:
 
-1. checks that `RUN_ID` is a tag push of `release.yml` and the Electron job has
-   not succeeded, then clones and prepares the VM;
+1. checks that `RUN_ID` is a finished tag-push run of `release.yml` whose
+   Electron job has not succeeded;
 2. creates `MACOS_ELECTRON_RUNS_ON` holding a fresh `specter-mac-<uuid>` label
-   (refuses if the variable already exists), and re-runs the failed jobs if the
-   run has finished;
-3. deletes the variable as soon as the Electron job is queued for that label;
-4. refuses to start if any other job in the repository waits for the label;
-5. registers a one-job JIT runner with only that label, runs it, and checks
-   that the job really ran on this VM.
+   (refuses if the variable already exists), re-runs the failed jobs and
+   deletes the variable as soon as the new attempt exists;
+3. waits until the Electron job is queued for that label. Its `needs` still run
+   on GitHub's pools: if `macos-15-intel` cannot take specterd x64, the job is
+   skipped and nothing here helps (see #2819);
+4. only then boots the VM, refuses to start if any other job waits for the
+   label, registers a one-job JIT runner with only that label, runs it and
+   checks that the job really ran on this VM;
+5. cancels the run if anything fails after the hand-off, since nothing else
+   will ever take the label (otherwise the job waits 24 h). Re-run it later.
 
 Why a public repository is acceptable here: a runner takes any queued job that
 matches its labels, and fork PRs run their own workflow files. A label that did
-not exist when such a job was queued cannot match it, and the variable lives
-only until our job is queued. The job itself runs with `contents: read`, no
-persisted checkout token, no shared cache writes and no Apple secrets on a
-self-hosted runner. The output is unsigned.
+not exist when such a job was queued cannot match it, and the variable exists
+only for the seconds between creating it and the re-run starting. The job runs
+with `contents: read`, no persisted checkout token, no shared cache writes and
+no Apple secrets on a self-hosted runner. The output is unsigned.
 
 If the launcher is interrupted, check that `MACOS_ELECTRON_RUNS_ON` is gone
 (Settings → Secrets and variables → Actions → Variables) before anything else.

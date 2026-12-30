@@ -76,11 +76,13 @@ def check_release_run(repo, run_id):
 
 
 def electron_job(repo, run_id):
+    """The run's Electron job, or None while it still waits on `needs`
+    (GitHub lists a job only once its dependencies have finished)."""
     jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     matches = [j for j in jobs["jobs"] if j["name"] == ELECTRON_JOB]
-    if len(matches) != 1:
+    if len(matches) > 1:
         raise RuntimeError(f"Expected one '{ELECTRON_JOB}' job in run {run_id}")
-    return matches[0]
+    return matches[0] if matches else None
 
 
 def set_variable(repo, label):
@@ -102,11 +104,11 @@ def wait_for_queue(repo, run_id, label, timeout, min_attempt=1):
     """Return the Electron job id once it waits for our label.
 
     After a re-run the API briefly still lists the old attempt, so older
-    attempts are skipped. Jobs still waiting on `needs` have no labels yet."""
+    attempts are skipped. Jobs still waiting on `needs` are not listed yet."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         job = electron_job(repo, run_id)
-        if job["run_attempt"] < min_attempt:
+        if job is None or job["run_attempt"] < min_attempt:
             time.sleep(15)
             continue
         if job["status"] == "completed":
@@ -168,29 +170,44 @@ def boot(vm, process):
     raise RuntimeError("Tart guest agent not ready after 3 minutes")
 
 
-def release_handoff(repo, run_id, label, queue_timeout):
-    """Route the run's Electron job to our label; return its job id.
+def wait_for_attempt(repo, run_id, attempt, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if api(f"repos/{repo}/actions/runs/{run_id}")["run_attempt"] >= attempt:
+            return
+        time.sleep(3)
+    raise RuntimeError(f"Run {run_id} attempt {attempt} did not start")
 
-    The variable exists only until the job is queued, so a job queued
-    earlier cannot match the label and a later one has seconds at most."""
+
+def release_handoff(repo, run_id, label, queue_timeout):
+    """Re-run the failed jobs with the Electron job routed to our label;
+    return its job id once it is queued.
+
+    GitHub reads `vars` when an attempt starts (setting the variable during
+    a running attempt has no effect), so only finished runs are accepted and
+    the variable is deleted as soon as the new attempt exists: seconds, not
+    the duration of the remaining builds."""
     info = check_release_run(repo, run_id)
-    if electron_job(repo, run_id)["conclusion"] == "success":
+    if info["status"] != "completed":
+        raise RuntimeError(
+            f"Run {run_id} is {info['status']}; wait until it has finished "
+            "(vars are read when an attempt starts, not mid-run)"
+        )
+    job = electron_job(repo, run_id)
+    if job and job["conclusion"] == "success":
         raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
-    min_attempt = info["run_attempt"]
+    if not job:
+        raise RuntimeError(f"Run {run_id} finished without a '{ELECTRON_JOB}' job")
+    attempt = info["run_attempt"] + 1
     set_variable(repo, label)
     try:
-        if info["status"] == "completed":
-            api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
-            min_attempt += 1
-            print(f"Re-running failed jobs of run {run_id}", flush=True)
-        print(f"Waiting for '{ELECTRON_JOB}' to queue for {label}", flush=True)
-        job_id = wait_for_queue(repo, run_id, label, queue_timeout, min_attempt)
+        api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
+        wait_for_attempt(repo, run_id, attempt)
     finally:
         delete_variable(repo)
-    others = other_queued_jobs(repo, label, job_id)
-    if others:
-        raise RuntimeError(f"Other jobs {others} ask for {label}; refusing to start")
-    return job_id
+    print(f"Re-running failed jobs of run {run_id} (attempt {attempt})", flush=True)
+    print(f"Waiting for '{ELECTRON_JOB}' to queue for {label}", flush=True)
+    return wait_for_queue(repo, run_id, label, queue_timeout, attempt)
 
 
 def check_job_ran_here(repo, job_id, vm):
@@ -209,8 +226,13 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
     process = runner_id = job_id = None
     path = f"repos/{repo}/actions/runners"
     label = "specter-tart"
-    clone_attempted = False
+    clone_attempted = job_done = False
     try:
+        if release_run:
+            # Hand off first: the VM is only booted once the job waits for it.
+            check_repo(repo, release=True)
+            label = "specter-mac-" + uuid.uuid4().hex
+            job_id = release_handoff(repo, release_run, label, queue_timeout)
         clone_attempted = True
         run("tart", "clone", TEMPLATE, vm, timeout=300)
         process = subprocess.Popen(
@@ -224,10 +246,14 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
         if not repo:
             print("Guest prepared. No GitHub registration requested.")
             return
-        check_repo(repo, release=bool(release_run))
-        if release_run:
-            label = "specter-mac-" + uuid.uuid4().hex
-            job_id = release_handoff(repo, release_run, label, queue_timeout)
+        if job_id:
+            others = other_queued_jobs(repo, label, job_id)
+            if others:
+                raise RuntimeError(
+                    f"Other jobs {others} ask for {label}; refusing to start"
+                )
+        else:
+            check_repo(repo)
         jit = api(
             f"{path}/generate-jitconfig",
             "POST",
@@ -258,6 +284,7 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
         )
         if job_id:
             check_job_ran_here(repo, job_id, vm)
+            job_done = True
         else:
             print("Runner exited. Check the job result in GitHub Actions.")
     finally:
@@ -319,8 +346,19 @@ def session(repo, release_run=None, queue_timeout=3 * 3600):
                     if runner_id:
                         api(f"{path}/{runner_id}", "DELETE")
                 finally:
-                    for sig, handler in previous_handlers.items():
-                        signal.signal(sig, handler)
+                    try:
+                        if job_id and not job_done:
+                            # Nothing else will ever take the single-use label;
+                            # without this the job waits 24 h. Cancel so the
+                            # run can simply be re-run.
+                            api(
+                                f"repos/{repo}/actions/runs/{release_run}/cancel",
+                                "POST",
+                            )
+                            print(f"Cancelled run {release_run}", file=sys.stderr)
+                    finally:
+                        for sig, handler in previous_handlers.items():
+                            signal.signal(sig, handler)
 
 
 def main():
