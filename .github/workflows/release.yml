@@ -803,7 +803,9 @@ jobs:
           ## GUI Application
 
           This is a GUI application with a windowed interface, which includes the Specter server.
-          Supported platforms: [Windows](${DL}/Specter-Setup-${VERSION}.exe), [MacOS](${DL}/Specter-${VERSION}.dmg), [Linux (x86_64)](${DL}/specter_desktop-${VERSION}-x86_64-linux-gnu.tar.gz)
+          Supported platforms: [Windows](${DL}/Specter-Setup-${VERSION}.exe), [macOS (Apple Silicon only)](${DL}/Specter-${VERSION}.dmg), [Linux (x86_64)](${DL}/specter_desktop-${VERSION}-x86_64-linux-gnu.tar.gz)
+
+          **Intel Macs:** The DMG and standalone macOS specterd binary require Apple Silicon. On an Intel Mac, [install Specter with pip](https://github.com/cryptoadvance/specter-desktop#installing-specter-from-pip) or use [Docker](#docker).
 
           **Note on Linux**: you need to set up udev rules (included in the archive). Check out the [readme](https://github.com/cryptoadvance/specter-desktop/blob/master/udev/README.md#usage).
 
@@ -812,12 +814,11 @@ jobs:
           cd /Applications
           xattr -cr "Specter.app"
           \`\`\`
-          The current build supports macOS Catalina (10.15) or higher. If you'd like to run Specter on an older macOS version, you can [install Specter from Pip](https://github.com/cryptoadvance/specter-desktop#installing-specter-from-pip). See [#2530](https://github.com/cryptoadvance/specter-desktop/issues/2530) for details.
 
           ## specterd
 
           Specterd is a command-line program that runs only the Specter server, behaving like a traditional web application.
-          Supported platforms: [Windows](${DL}/specterd-${VERSION}-win64.zip), [macOS (Apple Silicon)](${DL}/specterd-${VERSION}-osx_arm64.zip), [macOS (Intel)](${DL}/specterd-${VERSION}-osx_x64.zip), [Linux (x86_64)](${DL}/specterd-${VERSION}-x86_64-linux-gnu.zip)
+          Supported platforms: [Windows](${DL}/specterd-${VERSION}-win64.zip), [macOS (Apple Silicon)](${DL}/specterd-${VERSION}-osx_arm64.zip), [Linux (x86_64)](${DL}/specterd-${VERSION}-x86_64-linux-gnu.zip)
 
           ## PyPi Packages
 
