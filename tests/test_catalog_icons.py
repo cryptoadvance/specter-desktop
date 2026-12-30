@@ -161,13 +161,14 @@ def test_frozen_icon_drops_malformed_image_but_keeps_card(
         ["not-hex", "image/png"],
         ["00"],
         [None, "image/png"],
+        ["", "image/png"],
     ):
         manifest.write_text(json.dumps({module: {**base, "image": image}}))
         card = read_card(module)
         assert card is not None
         assert card.id == "addon"
         assert card.catalog_icon is None
-    assert caplog.text.count("Invalid frozen catalog icon") == 5
+    assert caplog.text.count("Invalid frozen catalog icon") == 6
 
 
 def test_catalog_icon_route(app_no_node):

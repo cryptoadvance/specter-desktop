@@ -138,6 +138,7 @@ def _frozen_card(root, module):
                 data, mime = fields["image"]
                 if (
                     not isinstance(data, str)
+                    or not data
                     or mime not in ICON_MIMETYPES.values()
                     or len(data) > 2 * MAX_ICON_BYTES
                 ):
