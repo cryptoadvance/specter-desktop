@@ -1,6 +1,7 @@
 """Icons of disabled (catalog-only) extensions are collected at startup."""
 
 import py_compile
+import json
 import sys
 from types import SimpleNamespace
 
@@ -110,6 +111,56 @@ def test_frozen_card_requires_exact_bundled_module(tmp_path, monkeypatch):
     assert read_card(module) is None
     manifest.unlink()
     assert read_card(module) is None
+
+
+def test_missing_configured_card_warns_during_build(tmp_path, caplog):
+    manifest = tmp_path / catalog.CATALOG_FILE
+    catalog.write_catalog(manifest, ["missing_package.service"])
+    assert json.loads(manifest.read_text()) == {}
+    assert "missing_package.service has no catalog card" in caplog.text
+
+
+def test_invalid_optionality_rejected_in_source_and_frozen_manifest(
+    tmp_path, monkeypatch
+):
+    pkg = tmp_path / "acme_optionality"
+    pkg.mkdir()
+    source = pkg / "service.py"
+    source.write_text(
+        "class Addon(Extension):\n"
+        "    id = 'addon'\n"
+        "    devstatus = 'prod'\n"
+        "    optionality = 'unexpected'\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = "acme_optionality.service"
+    assert read_card(module) is None
+    source.write_text(
+        source.read_text().replace("    optionality = 'unexpected'\n", "")
+    )
+    assert read_card(module).optionality == "opt_in"
+    manifest = tmp_path / catalog.CATALOG_FILE
+    catalog.write_catalog(manifest, [module])
+    entries = json.loads(manifest.read_text())
+    entries[module]["optionality"] = "unexpected"
+    manifest.write_text(json.dumps(entries))
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert read_card(module) is None
+
+
+def test_frozen_icon_rejects_malformed_entries(tmp_path, monkeypatch):
+    module = "acme.icon.service"
+    manifest = tmp_path / catalog.CATALOG_FILE
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    base = {"id": "addon", "devstatus": "prod"}
+    for image in (
+        [PNG.hex(), "text/html"],
+        ["00" * (catalog.MAX_ICON_BYTES + 1), "image/png"],
+        ["not-hex", "image/png"],
+        ["00"],
+    ):
+        manifest.write_text(json.dumps({module: {**base, "image": image}}))
+        assert read_card(module) is None
 
 
 def test_catalog_icon_route(app_no_node):

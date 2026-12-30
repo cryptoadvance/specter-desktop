@@ -114,6 +114,9 @@ def write_catalog(path, modules):
     for module in sorted(set(modules) - INTERNAL.keys()):
         card = read_card(module)
         if card is None:
+            logger.warning(
+                "Configured extension %s has no catalog card in frozen build", module
+            )
             continue
         entry = vars(card).copy()
         icon = entry.pop("catalog_icon")
@@ -201,15 +204,18 @@ def _card(fields, icon):
         not isinstance(identity, str)
         or not identity
         or fields.get("devstatus") not in ("alpha", "beta", "prod")
+        or fields.get("optionality", "opt_in") not in ("opt_in", "opt_out", "mandatory")
     ):
         return None
     return SimpleNamespace(
         id=identity,
         name=fields.get("name") if isinstance(fields.get("name"), str) else identity,
         desc=fields.get("desc") if isinstance(fields.get("desc"), str) else "",
-        sort_priority=fields.get("sort_priority")
-        if isinstance(fields.get("sort_priority"), int)
-        else 0,
+        sort_priority=(
+            fields.get("sort_priority")
+            if isinstance(fields.get("sort_priority"), int)
+            else 0
+        ),
         devstatus=fields["devstatus"],
         optionality=fields.get("optionality", "opt_in"),
         # No static route exists for a catalog-only card; see catalog_icon.
