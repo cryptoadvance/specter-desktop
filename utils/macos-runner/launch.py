@@ -94,10 +94,21 @@ def macos_jobs(repo, run_id):
     return found
 
 
+def variable_value(repo):
+    """Current value of our variable, or None if it does not exist.
+
+    Lists instead of GETting it by name, so a missing variable is a normal
+    answer rather than an HTTP 404 error."""
+    listing = api(f"repos/{repo}/actions/variables?per_page=100")
+    for variable in listing["variables"]:
+        if variable["name"] == VARIABLE:
+            return variable["value"]
+    return None
+
+
 def set_variable(repo, label):
     path = f"repos/{repo}/actions/variables"
-    existing = api(f"{path}?per_page=30")
-    if any(v["name"] == VARIABLE for v in existing["variables"]):
+    if variable_value(repo) is not None:
         raise RuntimeError(
             f"{VARIABLE} already exists in {repo}; another launch may be running. "
             "Delete it only if you are sure it is stale."
@@ -111,12 +122,15 @@ def delete_variable(repo):
 
 def cleanup_variable(repo, label):
     """Retry transient failures, but never retry DELETE on a replacement."""
-    path = f"repos/{repo}/actions/variables/{VARIABLE}"
     for attempt in range(3):
         try:
             if attempt:
                 time.sleep(attempt)
-                if api(path)["value"] != json.dumps([label]):
+                value = variable_value(repo)
+                if value is None:
+                    # The earlier DELETE went through; only its reply was lost.
+                    return
+                if value != json.dumps([label]):
                     raise ValueError(f"{VARIABLE} changed; leaving it alone")
             delete_variable(repo)
             return
@@ -221,6 +235,22 @@ def wait_for_attempt(repo, run_id, attempt, timeout=120):
     raise RuntimeError(f"Run {run_id} attempt {attempt} did not start")
 
 
+def abandon_attempt(repo, run_id, attempt):
+    """Cancel a requested re-run nobody will serve, or say how to if it has
+    not shown up yet (its macOS jobs could otherwise wait 24 h)."""
+    info = api(f"repos/{repo}/actions/runs/{run_id}")
+    if info["run_attempt"] >= attempt:
+        if info["status"] != "completed":
+            api(f"repos/{repo}/actions/runs/{run_id}/cancel", "POST")
+        return
+    print(
+        f"ERROR: Re-run of run {run_id} was requested but attempt {attempt} is "
+        f"not visible yet. If it appears, cancel it: gh run cancel {run_id} "
+        f"--repo {repo}",
+        file=sys.stderr,
+    )
+
+
 def release_handoff(repo, run_id, label):
     """Re-run the failed jobs with the macOS jobs routed to our label;
     return the new attempt number.
@@ -242,19 +272,19 @@ def release_handoff(repo, run_id, label):
         raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
     attempt = info["run_attempt"] + 1
     set_variable(repo, label)
-    started = False
+    requested = False
     try:
-        api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
-        wait_for_attempt(repo, run_id, attempt)
-        started = True
-    finally:
         try:
+            api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
+            requested = True
+            wait_for_attempt(repo, run_id, attempt)
+        finally:
             cleanup_variable(repo, label)
-        except Exception:
-            # session() has not taken responsibility for this attempt yet.
-            if started:
-                api(f"repos/{repo}/actions/runs/{run_id}/cancel", "POST")
-            raise
+    except Exception:
+        # session() has not taken responsibility for this attempt yet.
+        if requested:
+            abandon_attempt(repo, run_id, attempt)
+        raise
     print(f"Re-running failed jobs of run {run_id} (attempt {attempt})", flush=True)
     return attempt
 

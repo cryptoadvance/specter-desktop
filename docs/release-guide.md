@@ -60,7 +60,7 @@ Hosted macOS builds are unsigned when `APPLE_CERTIFICATE_BASE64` is empty. Check
 
 If `macos-15` could not take a job, wait for the tagged run to finish. On an [isolated Tart host](../utils/macos-runner/README.md) with macOS 26+ and Softnet 0.24+, verify the tag and run ID, then run `./utils/macos-runner/launch.py --isolated cryptoadvance/specter-desktop --release-run RUN_ID` from the checkout. This requires repository admin access. Both paths use `python -m venv`. The Tart Electron build is **unsigned** even if Apple credentials exist. Check the job summary and draft before publication.
 
-Confirm the temporary `MACOS_RUNS_ON` variable is gone after handoff. To roll back, remove a stale override as described in the Tart README and start a new attempt on hosted runners. Do not tag between #2823 and #2824: the generated download links are corrected in #2824. Even a `-preN` tag triggers a separate GHCR build and can publish to PyPI upstream after draft creation.
+Confirm the temporary `MACOS_RUNS_ON` variable is gone after handoff. To roll back, remove a stale override as described in the Tart README and start a new attempt on hosted runners. Even a `-preN` tag triggers a separate GHCR build and can publish to PyPI upstream after draft creation.
 
 ## Validate a release candidate on a fork
 

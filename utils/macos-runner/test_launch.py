@@ -68,7 +68,9 @@ class TestRunner(unittest.TestCase):
 
     def test_existing_variable_is_never_overwritten(self):
         with patch.object(
-            launch, "api", return_value={"variables": [{"name": launch.VARIABLE}]}
+            launch,
+            "api",
+            return_value={"variables": [{"name": launch.VARIABLE, "value": "[]"}]},
         ) as api:
             with self.assertRaisesRegex(RuntimeError, "already exists"):
                 launch.set_variable("me/build", "specter-mac-x")
@@ -120,19 +122,32 @@ RUN = {
 JOBS = "/runs/5/jobs?filter=latest&per_page=100"
 
 
-def fake_api(responses, run=RUN, attempt_starts=True):
+def fake_api(responses, run=RUN, attempt_starts=True, late_attempt=False):
     """Scripted gh api: the run's attempt increases once re-run is POSTed."""
     calls = []
     state = {"attempt": run["run_attempt"]}
 
     def api(path, method="GET", data=None):
         calls.append((method, path, data))
+        if late_attempt and path.endswith(f"/variables/{launch.VARIABLE}"):
+            state["attempt"] += 1  # shows up only after wait_for_attempt gave up
         if path.endswith("/rerun-failed-jobs") and attempt_starts:
             state["attempt"] += 1
         if path == "repos/me/build/actions/runs/5":
-            return dict(run, run_attempt=state["attempt"])
+            rerun = state["attempt"] > run["run_attempt"]
+            status = "queued" if rerun else run["status"]
+            return dict(run, run_attempt=state["attempt"], status=status)
+        if path.endswith("/variables") and method == "POST":
+            state["variable"] = data["value"]
+        if path.endswith(f"/variables/{launch.VARIABLE}") and method == "DELETE":
+            state.pop("variable", None)
         if method == "GET" and "variables?" in path:
-            return {"variables": []}
+            for match, response in responses:
+                if match(method, path):
+                    return response() if callable(response) else response
+            value = state.get("variable")
+            named = [{"name": launch.VARIABLE, "value": value}] if value else []
+            return {"variables": named}
         if method in ("POST", "DELETE"):
             return {}
         for match, response in responses:
@@ -190,7 +205,6 @@ class TestReleaseHandoff(unittest.TestCase):
             attempt, calls = self.handoff(
                 [
                     (lambda m, p: p.endswith(JOBS), FAILED),
-                    (lambda m, p: p.endswith(launch.VARIABLE), {"value": '["L"]'}),
                 ]
             )
         self.assertEqual(attempt, 2)
@@ -205,7 +219,6 @@ class TestReleaseHandoff(unittest.TestCase):
                 self.handoff(
                     [
                         (lambda m, p: p.endswith(JOBS), FAILED),
-                        (lambda m, p: p.endswith(launch.VARIABLE), {"value": '["L"]'}),
                     ]
                 )
         self.assertEqual(delete.call_count, 3)
@@ -216,6 +229,8 @@ class TestReleaseHandoff(unittest.TestCase):
         )
 
     def test_cleanup_retry_leaves_replacement_alone(self):
+        other = {"variables": [{"name": launch.VARIABLE, "value": '["o"]'}]}
+        listings = iter([{"variables": []}, other])
         with patch.object(
             launch, "delete_variable", side_effect=RuntimeError()
         ) as delete:
@@ -223,10 +238,7 @@ class TestReleaseHandoff(unittest.TestCase):
                 self.handoff(
                     [
                         (lambda m, p: p.endswith(JOBS), FAILED),
-                        (
-                            lambda m, p: p.endswith(launch.VARIABLE),
-                            {"value": '["other"]'},
-                        ),
+                        (lambda m, p: "variables?" in p, lambda: next(listings)),
                     ]
                 )
         delete.assert_called_once()
@@ -244,11 +256,36 @@ class TestReleaseHandoff(unittest.TestCase):
         self.assertTrue(all(m == "GET" for m, _, _ in e.exception.calls))
 
     def test_attempt_that_never_starts_still_deletes_variable(self):
+        with patch("sys.stderr") as err:
+            with self.assertRaisesRegex(RuntimeError, "did not start") as error:
+                self.handoff(
+                    [(lambda m, p: p.endswith(JOBS), FAILED)], attempt_starts=False
+                )
+        writes = [(m, p) for m, p, _ in error.exception.calls if m != "GET"]
+        self.assertEqual(writes[-1][0], "DELETE")
+        self.assertIn("gh run cancel 5", str(err.write.call_args_list))
+
+    def test_lost_delete_reply_counts_as_cleaned_up(self):
+        def lost_reply(repo):
+            launch.api(f"repos/{repo}/actions/variables/{launch.VARIABLE}", "DELETE")
+            raise RuntimeError("connection reset")
+
+        with patch.object(launch, "delete_variable", side_effect=lost_reply):
+            attempt, calls = self.handoff([(lambda m, p: p.endswith(JOBS), FAILED)])
+        self.assertEqual(attempt, 2)
+        self.assertFalse(any(p.endswith("/cancel") for _, p, _ in calls))
+
+    def test_late_attempt_is_cancelled(self):
         with self.assertRaisesRegex(RuntimeError, "did not start") as error:
             self.handoff(
-                [(lambda m, p: p.endswith(JOBS), FAILED)], attempt_starts=False
+                [(lambda m, p: p.endswith(JOBS), FAILED)],
+                attempt_starts=False,
+                late_attempt=True,
             )
-        self.assertEqual(error.exception.calls[-1][0], "DELETE")
+        self.assertEqual(
+            error.exception.calls[-1][:2],
+            ("POST", "repos/me/build/actions/runs/5/cancel"),
+        )
 
     def test_finished_run_without_electron_job_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "finished without"):
