@@ -54,7 +54,13 @@ If download-page text, links, or signer fingerprints need to change, update the 
 
 If something fails mid-pipeline, re-running individual jobs is safe — they `actions/download-artifact` from prior jobs and overwrite existing release assets via `softprops/action-gh-release`. If the draft release already has assets from a stale run, delete the draft and re-run `create-release`.
 
-macOS builds are the most likely to fail due to Apple signing/notarization glitches. The workflow falls back to unsigned builds when `APPLE_CERTIFICATE_BASE64` is empty — useful for smoke-testing the pipeline on forks.
+Hosted macOS builds are unsigned when `APPLE_CERTIFICATE_BASE64` is empty. Check signing and notarization independently before publishing.
+
+### Recover a macOS runner capacity failure
+
+If `macos-15` could not take a job, wait for the tagged run to finish. On an [isolated Tart host](../utils/macos-runner/README.md) with macOS 26+ and Softnet 0.24+, verify the tag and run ID, then run `./utils/macos-runner/launch.py --isolated cryptoadvance/specter-desktop --release-run RUN_ID` from the checkout. This requires repository admin access. Both paths use `python -m venv`. The Tart Electron build is **unsigned** even if Apple credentials exist. Check the job summary and draft before publication.
+
+Confirm the temporary `MACOS_RUNS_ON` variable is gone after handoff. To roll back, remove a stale override as described in the Tart README and start a new attempt on hosted runners. Do not tag between #2823 and #2824: the generated download links are corrected in #2824. Even a `-preN` tag triggers a separate GHCR build and can publish to PyPI upstream after draft creation.
 
 ## Validate a release candidate on a fork
 

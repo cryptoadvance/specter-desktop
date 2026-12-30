@@ -183,6 +183,61 @@ class TestReleaseHandoff(unittest.TestCase):
         value = [d for m, p, d in calls if p.endswith("/variables")][0]["value"]
         self.assertEqual(value, '["L"]')
 
+    def test_retry_cleanup_without_repeating_rerun(self):
+        with patch.object(
+            launch, "delete_variable", side_effect=[RuntimeError(), None]
+        ) as delete:
+            attempt, calls = self.handoff(
+                [
+                    (lambda m, p: p.endswith(JOBS), FAILED),
+                    (lambda m, p: p.endswith(launch.VARIABLE), {"value": '["L"]'}),
+                ]
+            )
+        self.assertEqual(attempt, 2)
+        self.assertEqual(delete.call_count, 2)
+        self.assertEqual(sum(p.endswith("/rerun-failed-jobs") for _, p, _ in calls), 1)
+
+    def test_failed_cleanup_warns_and_cancels_started_attempt(self):
+        with patch.object(
+            launch, "delete_variable", side_effect=RuntimeError()
+        ) as delete, patch("sys.stderr") as err:
+            with self.assertRaises(RuntimeError) as failure:
+                self.handoff(
+                    [
+                        (lambda m, p: p.endswith(JOBS), FAILED),
+                        (lambda m, p: p.endswith(launch.VARIABLE), {"value": '["L"]'}),
+                    ]
+                )
+        self.assertEqual(delete.call_count, 3)
+        self.assertIn("gh variable delete MACOS_RUNS_ON", str(err.write.call_args_list))
+        self.assertEqual(
+            failure.exception.calls[-1][:2],
+            ("POST", "repos/me/build/actions/runs/5/cancel"),
+        )
+
+    def test_cleanup_retry_leaves_replacement_alone(self):
+        with patch.object(
+            launch, "delete_variable", side_effect=RuntimeError()
+        ) as delete:
+            with self.assertRaisesRegex(ValueError, "changed; leaving it alone"):
+                self.handoff(
+                    [
+                        (lambda m, p: p.endswith(JOBS), FAILED),
+                        (
+                            lambda m, p: p.endswith(launch.VARIABLE),
+                            {"value": '["other"]'},
+                        ),
+                    ]
+                )
+        delete.assert_called_once()
+
+    def test_reusable_electron_job(self):
+        queued = jobs((ELECTRON + " / Package", 2, "queued", ["L"], None))
+        with patch.object(launch, "api", return_value=queued):
+            job = launch.next_job("me/build", 5, "L", 60, 2)
+            assert job is not None
+            self.assertEqual(job["name"], ELECTRON + " / Package")
+
     def test_running_run_is_refused_without_writes(self):
         with self.assertRaisesRegex(RuntimeError, "wait until it has finished") as e:
             self.handoff([], run=dict(RUN, status="in_progress"))

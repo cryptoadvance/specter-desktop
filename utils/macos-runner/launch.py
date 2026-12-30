@@ -83,10 +83,14 @@ def macos_jobs(repo, run_id):
     jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     found = {}
     for job in jobs["jobs"]:
-        if job["name"] in MACOS_JOBS:
-            if job["name"] in found:
-                raise RuntimeError(f"Expected one '{job['name']}' job in run {run_id}")
-            found[job["name"]] = job
+        name = job["name"]
+        # Reusable workflows prefix the called job with the caller's name.
+        if name == f"{ELECTRON_JOB} / Package":
+            name = ELECTRON_JOB
+        if name in MACOS_JOBS:
+            if name in found:
+                raise RuntimeError(f"Expected one '{name}' job in run {run_id}")
+            found[name] = job
     return found
 
 
@@ -103,6 +107,34 @@ def set_variable(repo, label):
 
 def delete_variable(repo):
     api(f"repos/{repo}/actions/variables/{VARIABLE}", "DELETE")
+
+
+def cleanup_variable(repo, label):
+    """Retry transient failures, but never retry DELETE on a replacement."""
+    path = f"repos/{repo}/actions/variables/{VARIABLE}"
+    for attempt in range(3):
+        try:
+            if attempt:
+                time.sleep(attempt)
+                if api(path)["value"] != json.dumps([label]):
+                    raise ValueError(f"{VARIABLE} changed; leaving it alone")
+            delete_variable(repo)
+            return
+        except (
+            RuntimeError,
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            KeyError,
+        ) as error:
+            if attempt == 2 or isinstance(error, (ValueError, KeyError)):
+                print(
+                    f"ERROR: Check {VARIABLE} immediately. Only if it still points to "
+                    f"{label}, remove it manually before another release: "
+                    f"gh variable delete {VARIABLE} --repo {repo}",
+                    file=sys.stderr,
+                )
+                raise
 
 
 def next_job(repo, run_id, label, timeout, attempt):
@@ -210,11 +242,19 @@ def release_handoff(repo, run_id, label):
         raise RuntimeError(f"'{ELECTRON_JOB}' already succeeded in run {run_id}")
     attempt = info["run_attempt"] + 1
     set_variable(repo, label)
+    started = False
     try:
         api(f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "POST")
         wait_for_attempt(repo, run_id, attempt)
+        started = True
     finally:
-        delete_variable(repo)
+        try:
+            cleanup_variable(repo, label)
+        except Exception:
+            # session() has not taken responsibility for this attempt yet.
+            if started:
+                api(f"repos/{repo}/actions/runs/{run_id}/cancel", "POST")
+            raise
     print(f"Re-running failed jobs of run {run_id} (attempt {attempt})", flush=True)
     return attempt
 

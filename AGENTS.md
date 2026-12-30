@@ -83,7 +83,7 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 | specterd Build Smoke | `test-specterd-build.yml` | PR touching `pyinstaller/`, `requirements*`, `src/**` | Builds specterd on Linux and runs `--help` |
 | Electron Smoke | `electron-smoketest.yml` | PR touching `pyinstaller/electron/**` | Smoke test Electron packaging |
 
-All workflows use public GitHub-hosted runners (`ubuntu-latest` / `ubuntu-22.04` / `windows-latest` / `macos-15`). **No private runners.**
+Workflows use GitHub-hosted runners by default. For failed macOS release jobs only, a maintainer can use disposable Tart VMs via `utils/macos-runner/launch.py --isolated OWNER/REPO --release-run RUN_ID` (see [release guide](docs/release-guide.md)). The fallback DMG is unsigned. Never run PR jobs on these VMs.
 
 ### Test workflow — `test.yml`
 

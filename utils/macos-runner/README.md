@@ -1,11 +1,13 @@
 # One job on an Apple Silicon Mac (experimental, #2819)
 
-This provisions a disposable GitHub runner, not a release. Nothing here changes
-public CI. Never register the workstation itself or use unreviewed PR code.
+The public release workflow defaults to GitHub-hosted runners. A maintainer can
+temporarily route failed macOS builds to disposable Tart guests. Never register
+the workstation itself or use unreviewed PR code.
 
 ## Once, on an approved isolated Mac
 
-1. Use a standard account, macOS 15+ and Homebrew. Keep the lid open, allow tens
+1. Use a standard account, macOS 26+ on the host (Softnet 0.24+), and Homebrew.
+   The guest can still run macOS 15. Keep the lid open, allow tens
    of GB for the image and clone. Install [Tart](https://tart.run/quick-start/):
 
    ```sh
@@ -117,16 +119,18 @@ The launcher:
 4. cancels the run if anything fails after the hand-off, since nothing else
    will ever take the label (otherwise the next job waits 24 h). Re-run later.
 
-Why a public repository is acceptable here: a runner takes any queued job that
-matches its labels, and fork PRs run their own workflow files. A label that did
-not exist when such a job was queued cannot match it, and the variable exists
-only for the seconds between creating it and the re-run starting. Both jobs
-run with `contents: read` and no persisted checkout token; on a self-hosted
-runner they skip `setup-python`/`setup-node`, cache writes and Apple secrets.
-The DMG is unsigned. specterd moves between the two VMs as a workflow artifact.
+Labels route jobs, not permissions. The random label and queue check reduce
+accidental matches but cannot guarantee isolation on a public repository.
+Use only a trusted tag and an isolated host. Both jobs use `contents: read`
+without persisted checkout credentials. The caller passes empty Apple credentials
+to the reusable Electron workflow when routing to Tart. The DMG is unsigned;
+check the job summary. The daemon travels between VMs as a workflow artifact.
 
-If the launcher is interrupted, check that `MACOS_RUNS_ON` is gone
-(Settings → Secrets and variables → Actions → Variables) before anything else.
+Cleanup tries up to three times. After interruption or a cleanup error, check
+Settings → Secrets and variables → Actions → Variables. If `MACOS_RUNS_ON`
+still contains this launch's label, run `gh variable delete MACOS_RUNS_ON --repo OWNER/REPO`.
+Do not delete another launch's label. Cancel any stranded attempt. Removing the
+variable restores `macos-15` for **new attempts**, not already queued jobs.
 
 Offline tests: `python3 -m unittest -v` here. They simulate VM and JIT operations;
 a real preflight and private smoke run are still required.
