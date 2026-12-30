@@ -22,6 +22,8 @@ service_packages = ExtensionManager.get_service_packages()
 
 
 catalog = Path(CONF["workpath"]) / CATALOG_FILE
+# Frozen catalog cards reflect the build configuration; runtime EXTENSION_LIST
+# changes cannot add cards for modules not configured when this bundle was built.
 write_catalog(
     catalog, set(service_packages).intersection(ProductionConfig.EXTENSION_LIST)
 )

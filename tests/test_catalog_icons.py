@@ -148,7 +148,9 @@ def test_invalid_optionality_rejected_in_source_and_frozen_manifest(
     assert read_card(module) is None
 
 
-def test_frozen_icon_rejects_malformed_entries(tmp_path, monkeypatch):
+def test_frozen_icon_drops_malformed_image_but_keeps_card(
+    tmp_path, monkeypatch, caplog
+):
     module = "acme.icon.service"
     manifest = tmp_path / catalog.CATALOG_FILE
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
@@ -158,9 +160,14 @@ def test_frozen_icon_rejects_malformed_entries(tmp_path, monkeypatch):
         ["00" * (catalog.MAX_ICON_BYTES + 1), "image/png"],
         ["not-hex", "image/png"],
         ["00"],
+        [None, "image/png"],
     ):
         manifest.write_text(json.dumps({module: {**base, "image": image}}))
-        assert read_card(module) is None
+        card = read_card(module)
+        assert card is not None
+        assert card.id == "addon"
+        assert card.catalog_icon is None
+    assert caplog.text.count("Invalid frozen catalog icon") == 5
 
 
 def test_catalog_icon_route(app_no_node):

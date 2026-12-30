@@ -134,10 +134,19 @@ def _frozen_card(root, module):
             return None
         icon = None
         if "image" in fields:
-            data, mime = fields["image"]
-            if mime not in ICON_MIMETYPES.values() or len(data) > 2 * MAX_ICON_BYTES:
-                return None
-            icon = bytes.fromhex(data), mime
+            try:
+                data, mime = fields["image"]
+                if (
+                    not isinstance(data, str)
+                    or mime not in ICON_MIMETYPES.values()
+                    or len(data) > 2 * MAX_ICON_BYTES
+                ):
+                    raise ValueError("unsupported frozen catalog icon")
+                icon = bytes.fromhex(data), mime
+            except (TypeError, ValueError):
+                logger.warning(
+                    "Invalid frozen catalog icon for %s; ignoring icon", module
+                )
         return _card(fields, icon)
     except (OSError, KeyError, TypeError, ValueError):
         return None
