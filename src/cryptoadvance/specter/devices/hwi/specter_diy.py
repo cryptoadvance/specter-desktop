@@ -407,11 +407,11 @@ def enumerate(password=""):
     with their fingerprints and client's paths
     """
     results = []
-    # find ports with micropython's VID
+    # find ports with micropython's VID or a known USB-UART bridge
     ports = [
         port.device
         for port in serial.tools.list_ports.comports()
-        if is_micropython(port)
+        if is_micropython(port) or is_uart_bridge(port)
     ]
     try:
         # check if there is a simulator on port 8789
@@ -448,6 +448,12 @@ def enumerate(password=""):
 
 def is_micropython(port):
     return "VID:PID=F055:" in port.hwid.upper()
+
+
+def is_uart_bridge(port):
+    # CH343, the UART connector of the ESP32-P4 board. Other boards use it too,
+    # enumerate() lists only the ports that answer the fingerprint request.
+    return (port.vid, port.pid) == (0x1A86, 0x55D3)
 
 
 class SpecterBase:
