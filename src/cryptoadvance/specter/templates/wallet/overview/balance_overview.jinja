@@ -1,17 +1,52 @@
 {% from 'wallet/history/components/total_wallet_balances.jinja' import total_wallet_balances %}
-{% set amount_total = specter.wallet_manager.wallets.values() | sum(attribute='amount_total') %}
-{% set amount_confirmed = specter.wallet_manager.wallets.values() | sum(attribute='amount_confirmed') %}
-{% set amount_unconfirmed = specter.wallet_manager.wallets.values() | sum(attribute='amount_unconfirmed') %}
-{% set amount_immature = specter.wallet_manager.wallets.values() | sum(attribute='amount_immature') %}
-{% set balance = specter.wallet_manager.joined_balance() %}
-{% set rescan_progress = specter.wallet_manager.wallets.values() | average_of_attribute(attribute='rescan_progress')   %}
+{% if overview_group %}
+    <a href="{{ url_for('wallets_endpoint.wallets_overview') }}">{{ _('Wallets Overview') }}</a>
+    <h2>{{ overview_group.name }}</h2>
+    {% if not overview_group.include_in_overall %}
+        <p>{{ _('Excluded from the included-wallet total') }}</p>
+    {% endif %}
+{% else %}
+    <h2>{{ _('Included-wallet total') }}</h2>
+{% endif %}
 {{ total_wallet_balances(
-    _("Combined Wallet Balances"),
-    amount_total, 
-    amount_confirmed,
-    amount_unconfirmed, 
-    amount_immature, 
-    balance, 
-    rescan_progress, 
-    "", 
+    "",
+    overview_wallets | sum(attribute='amount_total'),
+    overview_wallets | sum(attribute='amount_confirmed'),
+    overview_wallets | sum(attribute='amount_unconfirmed'),
+    overview_wallets | sum(attribute='amount_immature'),
+    specter.wallet_manager.joined_balance(wallets=overview_wallets),
+    overview_wallets | average_of_attribute(attribute='rescan_progress'),
+    "",
     specter) }}
+
+{# Only the primary balance renders the rescan controls and asset registry. #}
+{% if not overview_group and group_summaries %}
+    <h2 class="mt-4">{{ _('Wallet groups') }}</h2>
+    {% for group, members in group_summaries %}
+        <h3 class="mt-3">
+            <a class="underline" href="{{ url_for('wallets_endpoint.wallets_overview', group=group.id) }}">{{ group.name }}</a>
+            <span class="note">{{ _('Included') if group.include_in_overall else _('Excluded') }}</span>
+        </h3>
+        <table>
+            {% for label, attribute in [(_('Total amount'), 'amount_total'), (_('Confirmed'), 'amount_confirmed'),
+                                        (_('Unconfirmed'), 'amount_unconfirmed'), (_('Immature'), 'amount_immature')] %}
+                {% set amount = members | sum(attribute=attribute) %}
+                <tr>
+                    <td>{{ label }}:</td>
+                    <td class="right-align">{{ amount | btcunitamount_fixed_decimals | safe }}</td>
+                    <td>{% if specter.unit == 'sat' %}sats{% else %}{% if specter.is_testnet %}t{% endif %}{% if specter.is_liquid %}L{% endif %}BTC{% endif %}</td>
+                    {% if specter.price_check %}<td class="right-align note">({{ amount | altunit }})</td>{% endif %}
+                </tr>
+            {% endfor %}
+            {% if specter.is_liquid %}
+                {% for asset, funds in specter.wallet_manager.joined_balance(wallets=members).get('assets', {}) | dictsort %}
+                    <tr>
+                        <td>{{ _('Liquid asset') }}:</td>
+                        <td class="right-align">{{ (funds.get('trusted', 0) + funds.get('untrusted_pending', 0) + funds.get('immature', 0)) | btcunitamount_fixed_decimals | safe }}</td>
+                        <td><asset-label data-asset="{{ asset }}" data-label="{{ asset | assetlabel }}"></asset-label></td>
+                    </tr>
+                {% endfor %}
+            {% endif %}
+        </table>
+    {% endfor %}
+{% endif %}

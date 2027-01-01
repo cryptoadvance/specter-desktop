@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from flask_login import UserMixin
+from .wallet_groups import WalletGroupsMixin
 from flask import current_app as app
 
 from .specter_error import SpecterError, handle_exception
@@ -41,7 +42,7 @@ class UserSecretException(Exception):
     pass
 
 
-class User(UserMixin):
+class User(WalletGroupsMixin, UserMixin):
     """
     The user_secret is used to encrypt/decrypt other user-specific data
     (e.g. services data). It is encrypted for storage using the user's
@@ -63,6 +64,7 @@ class User(UserMixin):
         is_admin=False,
         services=[],
         hidden_services=None,
+        wallet_groups=None,
     ):
         self.id = id
         self.username = username
@@ -78,6 +80,7 @@ class User(UserMixin):
         self._device_manager = None
         self.manager = None
         self._services = services
+        self._wallet_groups = wallet_groups or {}
         # Explicit per-user "hide from menu"; overrides the plugin's default.
         self._hidden_services = list(hidden_services or [])
 
@@ -122,6 +125,7 @@ class User(UserMixin):
                 "encrypted_user_secret": user_dict.get("encrypted_user_secret", None),
                 "services": user_dict.get("services", []),
                 "hidden_services": hidden_services,
+                "wallet_groups": user_dict.get("wallet_groups"),
             }
             if not user_dict["is_admin"]:
                 user_args["config"] = user_dict["config"]
@@ -268,6 +272,8 @@ class User(UserMixin):
             "services": self.services,
             "hidden_services": self.hidden_services,
         }
+        if self._wallet_groups:
+            user_dict["wallet_groups"] = self._wallet_groups
         if not self.is_admin:
             user_dict["config"] = self.config
         return user_dict

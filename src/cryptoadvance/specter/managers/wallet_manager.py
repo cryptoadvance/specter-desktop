@@ -425,14 +425,16 @@ class WalletManager:
             wallet.save_to_file()
         self.wallets[name] = wallet
 
-    def joined_balance(self):
+    def joined_balance(self, wallets=None):
         """
-        Joined balance of all wallets.
+        Joined balance of the selected wallets (all by default).
         I don't call it full balance because
         full balance is different - see wallet.fullbalance...
         """
         balance = {}
-        for wallet in self.wallets.values():
+        if wallets is None:
+            wallets = self.wallets.values()
+        for wallet in wallets:
             add_dicts(balance, wallet.balance)
         return balance
 
@@ -442,14 +444,17 @@ class WalletManager:
         validate_merkle_proofs=False,
         current_blockheight=None,
         service_id=None,
+        wallets=None,
     ):
-        """Returns a list of all transactions in all wallets loaded in the wallet_manager.
+        """Returns transactions from the selected wallets (all by default).
         #Parameters:
         #    fetch_transactions (bool): Update the TxList CSV caching by fetching transactions from the Bitcoin RPC
         #    validate_merkle_proofs (bool): Return transactions with validated_blockhash
         #    current_blockheight (int): Current blockheight for calculating confirmations number (None will fetch the block count from the RPC)
         #    service_id (str): Filters results for just the specified Service
         """
+        if wallets is None:
+            wallets = self.wallets.values()
         # Nested comprehensions:
         txlists = [
             [
@@ -464,7 +469,7 @@ class WalletManager:
                 )
             ]
             # Outer comprehension: ...from each wallet, each returning their own tx list.
-            for wallet in self.wallets.values()
+            for wallet in wallets
         ]
         result = []
         for txlist in txlists:
@@ -472,8 +477,10 @@ class WalletManager:
                 result.append(tx)
         return list(reversed(sorted(result, key=lambda tx: tx["time"])))
 
-    def full_utxo(self):
-        """Returns a list of all UTXOs in all wallets loaded in the wallet_manager."""
+    def full_utxo(self, wallets=None):
+        """Returns UTXOs from the selected wallets (all by default)."""
+        if wallets is None:
+            wallets = self.wallets.values()
         txlists = [
             [
                 {
@@ -483,7 +490,7 @@ class WalletManager:
                 }
                 for utxo in wallet.full_utxo
             ]
-            for wallet in self.wallets.values()
+            for wallet in wallets
         ]
         result = []
         for txlist in txlists:
