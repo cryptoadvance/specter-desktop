@@ -1,0 +1,178 @@
+import csv
+import json
+from importlib import import_module
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask, render_template
+from flask_babel import Babel
+from jinja2 import PackageLoader
+from werkzeug.exceptions import NotFound
+
+from cryptoadvance.specter.managers.service_manager.callback_executor import (
+    CallbackExecutor,
+)
+from cryptoadvance.specter.managers.wallet_manager import WalletManager
+from cryptoadvance.specter.wallet_scope import WalletScope
+
+
+class Favorites:
+    id = "favorites"
+
+    def callback_add_wallet_scopes(self, context):
+        assert (context.user_id, context.chain, context.wallet_aliases) == (
+            "alice",
+            "regtest",
+            ("a", "b"),
+        )
+        duplicate = WalletScope("favorites:duplicate", "Duplicate", ("a",))
+        return [
+            WalletScope("favorites:one", "Savings", ("b", "missing", "b")),
+            WalletScope("favorites:none", "Empty", ()),
+            WalletScope("foreign:one", "Wrong namespace", ("a",)),
+            duplicate,
+            duplicate,
+        ]
+
+
+def wallet(alias, value):
+    row = dict(
+        address=alias,
+        time=value,
+        amount=value,
+        flow_amount=value,
+        txid=alias,
+        category="receive",
+    )
+    return SimpleNamespace(
+        alias=alias,
+        balance={"trusted": value, "assets": {"token": {"trusted": value}}},
+        txlist=lambda **kwargs: [row],
+        full_utxo=[row],
+        getlabel=str.upper,
+        gettransaction=lambda txid: {},
+        update_balance=lambda: None,
+        check_utxo=lambda: None,
+        amount_total=value,
+        amount_confirmed=value,
+        amount_unconfirmed=0,
+        amount_immature=0,
+        rescan_progress=None,
+    )
+
+
+@pytest.fixture
+def overview(monkeypatch):
+    manager = WalletManager.__new__(WalletManager)
+    manager.chain = "regtest"
+    manager.wallets = {"Alpha": wallet("a", 2), "Bravo": wallet("b", 5)}
+    executor = CallbackExecutor(
+        {"favorites": Favorites()},
+        enforce_opt_in=True,
+        extension_enabled=lambda key: True,
+    )
+    app = Flask(__name__)
+    Babel(app)
+    app.csrf = SimpleNamespace(exempt=lambda f: f)
+    app.specter = SimpleNamespace(
+        wallet_manager=manager,
+        config={},
+        info={},
+        is_liquid=False,
+        node=SimpleNamespace(
+            alias="test", no_tx_hint=lambda: app.jinja_env.from_string("")
+        ),
+        price_provider="",
+        unit="btc",
+        check_blockheight=lambda: None,
+        service_manager=SimpleNamespace(
+            services=executor.extensions,
+            execute_ext_callbacks=executor.execute_ext_callbacks,
+        ),
+    )
+    app.jinja_loader = PackageLoader("cryptoadvance.specter")
+    app.jinja_env.filters.update(
+        btcunitamount_fixed_decimals=str,
+        altunit=str,
+        assetlabel=str,
+        average_of_attribute=lambda values, attribute: None,
+    )
+    app.jinja_env.globals.update(csrf_token=str, url_for=lambda *args, **kwargs: "/")
+    monkeypatch.setattr(
+        "cryptoadvance.specter.wallet_scope.current_user", SimpleNamespace(id="alice")
+    )
+    with app.app_context():
+        api = import_module(
+            "cryptoadvance.specter.server_endpoints.wallets.wallets_api"
+        )
+        web = import_module("cryptoadvance.specter.server_endpoints.wallets.wallets")
+
+    def render_overview(template, **context):
+        vm = context["wallets_overview_vm"]
+        return render_template(
+            vm.balance_overview_include, **context
+        ) + render_template(vm.tx_table_include, **context)
+
+    monkeypatch.setattr(web, "render_template", render_overview)
+    return (
+        app,
+        executor,
+        [
+            web.wallets_overview,
+            api.wallets_overview_txlist,
+            api.wallets_overview_utxo_list,
+            api.wallet_overview_txs_csv,
+            api.wallet_overview_utxo_csv,
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "query,total,expected",
+    [
+        ("", 7, ["b", "a"]),
+        ("scope=all", 7, ["b", "a"]),
+        ("scope=favorites:one", 5, ["b"]),
+        ("scope=favorites:none", 0, []),
+    ],
+)
+def test_overview(overview, query, total, expected):
+    app, executor, views = overview
+    for view in views:
+        with app.test_request_context("/?" + query):
+            response = view.__wrapped__()
+            if view == views[0]:
+                assert (
+                    f'id="fullbalance_amount" class="right-align">{total}<' in response
+                )
+                if "favorites:" in query:
+                    assert f'overview-scope="{query[6:]}"' in response
+            elif view.__name__.endswith("csv"):
+                rows = list(csv.reader(response.get_data(as_text=True).splitlines()))
+                assert rows[0][0] == "Wallet"
+                assert [row[0] for row in rows[1:]] == expected
+            else:
+                assert [
+                    row["wallet_alias"] for row in json.loads(response["txlist"])
+                ] == expected
+    assert (
+        app.specter.wallet_manager.joined_balance()["assets"]["token"]["trusted"] == 7
+    )
+
+
+def test_invalid_or_disabled_never_exports_all(overview):
+    app, executor, views = overview
+    for view in views:
+        for key in (
+            "",
+            "foreign:one",
+            "favorites:duplicate",
+            "favorites:missing",
+            "all&scope=favorites:none",
+        ):
+            with app.test_request_context("/?scope=" + key), pytest.raises(NotFound):
+                view.__wrapped__()
+    executor.extension_enabled = lambda key: False
+    for view in views:
+        with app.test_request_context("/?scope=favorites:one"), pytest.raises(NotFound):
+            view.__wrapped__()

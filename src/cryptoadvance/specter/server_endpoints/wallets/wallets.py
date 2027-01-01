@@ -27,6 +27,7 @@ from ...specter_error import SpecterError, handle_exception
 from ...util.tx import convert_rawtransaction_to_psbt, is_hex
 from ...util.wallet_importer import WalletImporter
 from ...wallet import Wallet
+from ...wallet_scope import resolve_wallet_scope
 from .wallets_vm import WalletsOverviewVm
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,7 @@ def inject_common_stuff():
 @wallets_endpoint.route("/wallets_overview/")
 @login_required
 def wallets_overview():
+    scope, selected = resolve_wallet_scope()
     app.specter.check_blockheight()
     # The execute_ext_callbacks method is not really prepared for the things we're doing here.
     # that's why we need so many lines for just expressing:
@@ -87,7 +89,7 @@ def wallets_overview():
         return redirect(wallets_overview_vm.wallets_overview_redirect)
 
     wallet: Wallet
-    for wallet in list(app.specter.wallet_manager.wallets.values()):
+    for wallet in selected:
         wallet.update_balance()
         wallet.check_utxo()
 
@@ -97,6 +99,8 @@ def wallets_overview():
         rand=rand,
         services=app.specter.service_manager.services,
         wallets_overview_vm=wallets_overview_vm,
+        overview_scope=scope,
+        overview_wallets=selected,
     )
 
 

@@ -485,7 +485,7 @@
             // Listen to changes in search bar
             this.searchInput.onchange = () => {
                 this.search = this.searchInput.value;
-                this.export.href = this.export.href.split('?')[0] + `?exportPrices=${this.exportPricesSwitch.checked}&search=${this.search}&sortby=${this.sortby}&sortdir=${this.sortdir}`;
+                this.updateExportUrl();
                 console.log("searchInput fetch");
                 this.update();
             }
@@ -520,7 +520,7 @@
                         this.el.querySelector(`.${this.sortby}-arrow`).classList.remove(this.sortdir == 'asc' ? 'down-arrow' : 'up-arrow');
                         this.el.querySelector(`.${this.sortby}-arrow`).classList.add(this.sortdir == 'asc' ? 'up-arrow' : 'down-arrow');
                         this.sortdir = this.sortdir == 'asc' ? 'desc' : 'asc';
-                        this.export.href = this.export.href.split('?')[0] + `?exportPrices=${this.exportPricesSwitch.checked}&search=${this.search}&sortby=${this.sortby}&sortdir=${this.sortdir}`;
+                        this.updateExportUrl();
                     } else {
                         sortHeaders.forEach(el => {
                             let existingArrow = el.querySelector(`.${this.sortby}-arrow`)
@@ -531,7 +531,7 @@
                         });
                         this.sortby = header.getAttribute('value');
                         this.el.querySelector(`.${this.sortby}-arrow`).classList.add(this.sortdir == 'asc' ? 'down-arrow' : 'up-arrow');
-                        this.export.href = this.export.href.split('?')[0] + `?exportPrices=${this.exportPricesSwitch.checked}&search=${this.search}&sortby=${this.sortby}&sortdir=${this.sortdir}`;
+                        this.updateExportUrl();
                     }
                     console.log("header fetch")
                 }
@@ -555,7 +555,7 @@
 
             // Export prices switch toggle
             this.exportPricesSwitch.onchange = () => {
-                this.export.href = this.export.href.split('?')[0] + `?exportPrices=${this.exportPricesSwitch.checked}&search=${this.search}&sortby=${this.sortby}&sortdir=${this.sortdir}`;
+                this.updateExportUrl();
             }
 
             // Create transaction with selected UTXO
@@ -775,6 +775,20 @@
             }
         }
 
+        updateExportUrl() {
+            if (!this.export.href) return;
+            const params = new URLSearchParams({
+                exportPrices: this.exportPricesSwitch.checked,
+                search: this.search,
+                sortby: this.sortby,
+                sortdir: this.sortdir,
+            });
+            if (this.hasAttribute('overview-scope')) {
+                params.set('scope', this.getAttribute('overview-scope'));
+            }
+            this.export.search = params.toString();
+        }
+
         /**
          * Fetches txlist from the Specter API and loads the result into TxRowElements
         */
@@ -810,8 +824,9 @@
                     return
             }
 
-            if (this.export.href != '') {
-                this.export.href += `?exportPrices=${this.exportPricesSwitch.checked}&search=${this.search}&sortby=${this.sortby}&sortdir=${this.sortdir}`;
+            this.updateExportUrl();
+            if (this.hasAttribute('overview-scope')) {
+                url += '?' + new URLSearchParams({scope: this.getAttribute('overview-scope')});
             }
 
             // Prepare form data with all relevant parameters

@@ -62,6 +62,12 @@ class add_wallettabs(Callback):
     id = "add_wallettabs"
 
 
+class add_wallet_scopes(Callback):
+    """Return WalletScope declarations with IDs '<extension id>:<local id>'."""
+
+    id = "add_wallet_scopes"
+
+
 class adjust_view_model(Callback):
     """Endpoints might define their behaviour via a ViewModel. Those Models are passed here and
     extensions can modify that behaviour via Modifying that model. Currently there is only:

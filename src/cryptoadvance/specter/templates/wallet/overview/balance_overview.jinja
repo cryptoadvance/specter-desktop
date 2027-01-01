@@ -1,17 +1,14 @@
 {% from 'wallet/history/components/total_wallet_balances.jinja' import total_wallet_balances %}
-{% set amount_total = specter.wallet_manager.wallets.values() | sum(attribute='amount_total') %}
-{% set amount_confirmed = specter.wallet_manager.wallets.values() | sum(attribute='amount_confirmed') %}
-{% set amount_unconfirmed = specter.wallet_manager.wallets.values() | sum(attribute='amount_unconfirmed') %}
-{% set amount_immature = specter.wallet_manager.wallets.values() | sum(attribute='amount_immature') %}
-{% set balance = specter.wallet_manager.joined_balance() %}
-{% set rescan_progress = specter.wallet_manager.wallets.values() | average_of_attribute(attribute='rescan_progress')   %}
+{% if overview_scope %}
+    <a href="{{ url_for('wallets_endpoint.wallets_overview', scope='all') }}">{{ _('Wallets Overview') }}</a>
+{% endif %}
 {{ total_wallet_balances(
-    _("Combined Wallet Balances"),
-    amount_total, 
-    amount_confirmed,
-    amount_unconfirmed, 
-    amount_immature, 
-    balance, 
-    rescan_progress, 
-    "", 
+    overview_scope.title | e if overview_scope else _("Combined Wallet Balances"),
+    overview_wallets | sum(attribute='amount_total'),
+    overview_wallets | sum(attribute='amount_confirmed'),
+    overview_wallets | sum(attribute='amount_unconfirmed'),
+    overview_wallets | sum(attribute='amount_immature'),
+    specter.wallet_manager.joined_balance(wallets=overview_wallets),
+    overview_wallets | average_of_attribute(attribute='rescan_progress'),
+    "",
     specter) }}

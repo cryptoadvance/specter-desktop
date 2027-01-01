@@ -10,6 +10,7 @@
         {% endif %}
         btc-unit="{{ specter.unit }}"
         hide-sensitive-info="{{ specter.hide_sensitive_info | lower }}"
+        {% if overview_scope %}overview-scope="{{ overview_scope.id | e }}"{% endif %}
         type="txlist"
         scrollbar-default="on"
         table-border-radius="0px">
