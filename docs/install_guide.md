@@ -86,7 +86,7 @@ This approach is recommended for users who are already running these specific no
 
 **Advantages:**
 
-- Cross-Platform: Suitable for Windows, macOS, and Linux users, ensuring broad accessibility.
+- Cross-Platform: Suitable for Windows, macOS (Apple Silicon only since v2.6.0) and Linux users. On an Intel Mac, use pip or Docker instead.
 - User-Friendly: Downloading and installing binaries is typically straightforward and requires no technical expertise.
 - Version Control: You have control over which version of Specter Desktop you install.
 
