@@ -1,8 +1,10 @@
-from asyncio.streams import FlowControlMixin
+import json
 import random
 import time
 from typing import List
 import pytest, logging
+from embit.descriptor import Descriptor as EmbitDescriptor
+from embit.descriptor.checksum import add_checksum, checksum
 from cryptoadvance.specter.util.psbt import SpecterPSBT
 from cryptoadvance.specter.commands.psbt_creator import PsbtCreator
 from cryptoadvance.specter.wallet.txlist import WalletAwareTxItem
@@ -370,6 +372,23 @@ def test_multiple_outputs_in_one_tx(
 
 
 @pytest.mark.slow
+def test_account_map_combined_descriptor(funded_hot_wallet_1: Wallet):
+    """Exports must carry both branches as BIP 389 /<0;1>/*, not only /0/* (#2494)."""
+    wallet = funded_hot_wallet_1
+    exported = json.loads(wallet.account_map)["descriptor"]
+
+    body, exported_checksum = exported.rsplit("#", 1)
+    assert exported_checksum == checksum(body)
+    assert "/<0;1>/*" in body
+    assert "/0/*" not in body and "/1/*" not in body
+
+    parsed = EmbitDescriptor.from_string(exported)
+    assert parsed.num_branches == 2
+    assert add_checksum(str(parsed.branch(0))) == wallet.recv_descriptor
+    assert add_checksum(str(parsed.branch(1))) == wallet.change_descriptor
+
+
+@pytest.mark.slow
 def test_amount_available_floating_point_precision(
     bitcoin_regtest, unfunded_hot_wallet_1: Wallet
 ):
@@ -394,27 +413,19 @@ def test_amount_available_floating_point_precision(
     # Freeze 2 UTXOs — their amounts will be subtracted from available
     unspents = wallet.rpc.listunspent()
     assert len(unspents) == 3
-    utxos_to_freeze = [
-        u for u in unspents if u["amount"] in (amounts[1], amounts[2])
-    ]
-    wallet.toggle_freeze_utxo(
-        [f"{u['txid']}:{u['vout']}" for u in utxos_to_freeze]
-    )
+    utxos_to_freeze = [u for u in unspents if u["amount"] in (amounts[1], amounts[2])]
+    wallet.toggle_freeze_utxo([f"{u['txid']}:{u['vout']}" for u in utxos_to_freeze])
     wallet.check_utxo()
 
     assert wallet.amount_frozen == round(amounts[1] + amounts[2], 8)
     assert wallet.amount_available == amounts[0]
 
     # Create a PSBT locking 2 UTXOs instead of freezing
-    wallet.toggle_freeze_utxo(
-        [f"{u['txid']}:{u['vout']}" for u in utxos_to_freeze]
-    )
+    wallet.toggle_freeze_utxo([f"{u['txid']}:{u['vout']}" for u in utxos_to_freeze])
     wallet.check_utxo()
     assert wallet.amount_frozen == 0.0
 
-    selected_coins = [
-        {"txid": u["txid"], "vout": u["vout"]} for u in utxos_to_freeze
-    ]
+    selected_coins = [{"txid": u["txid"], "vout": u["vout"]} for u in utxos_to_freeze]
     random_address = "bcrt1q7mlxxdna2e2ufzgalgp5zhtnndl7qddlxjy5eg"
     psbt = wallet.createpsbt(
         [random_address],
