@@ -78,6 +78,7 @@ As a small team on a tiny budget we are working hard to make Specter better ever
 ### Using the Specter Desktop app
 The easiest way to run Specter Desktop is by installing the Specter Desktop app, which you can find on the [GitHub release page](https://github.com/cryptoadvance/specter-desktop/releases).
 With this method, all you need to do is just download the right file for your operating system and install it like a normal desktop app (Debian buster is only [partially supported](https://github.com/cryptoadvance/specter-desktop/issues/769)).
+On macOS the app and the standalone `specterd` run on Apple Silicon only (since v2.6.0). On an Intel Mac, install Specter from pip (below) or use Docker.
 But there are a bunch of other option which you can read up in the [installation guide](docs/install_guide.md).
 
 ### Installing Specter from Pip
@@ -86,6 +87,7 @@ But there are a bunch of other option which you can read up in the [installation
 * HWI support requires `libusb` 
   * Ubuntu/Debian: `sudo apt install libusb-1.0-0-dev libudev-dev python3-dev`
   * macOS: `brew install libusb`
+    * Intel Macs: Homebrew no longer supports Intel. Use [MacPorts](https://www.macports.org/) (`sudo port install libusb`) or build [libusb](https://github.com/libusb/libusb) from source.
   * Windows: follow instructions in [`windows.md`](docs/windows.md)
   * Arch: `sudo pacman -Syu && sudo pacman -S libusb`
   * Fedora/CentOS: `sudo yum -y install libusb libudev-devel python3-devel`
