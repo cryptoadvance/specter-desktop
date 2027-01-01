@@ -51,6 +51,7 @@ from .rpc import (
     get_default_datadir,
 )
 from .managers.service_manager import ExtensionManager
+from .services.inventory import classify_extension, effective_enabled
 from .services.service import devstatus_alpha, devstatus_beta, devstatus_prod
 from .services import callbacks
 from .specter_error import ExtProcTimeoutException, SpecterError
@@ -105,6 +106,8 @@ class Specter:
         self.user_manager = UserManager(
             self
         )  # has to come before calling VersionChecker()
+        if hasattr(self, "service_manager"):
+            self.service_manager.register_selected_devices()
 
         # version checker
         # checks for new versions once per hour
@@ -494,10 +497,30 @@ class Specter:
     def update_alt_symbol(self, alt_symbol, user):
         self.config_manager.update_alt_symbol(alt_symbol, user)
 
+    def extension_enabled(self, module, extension_id):
+        manager = getattr(self, "service_manager", None)
+        if (
+            manager is not None
+            and manager._extension_modules.get(extension_id) != module
+        ):
+            return False
+        return effective_enabled(module, extension_id, self.config)
+
     def update_services(self, services):
-        """takes a list of service_names which should be activated"""
-        self.config["services"] = services
-        self._save()
+        """Persist installed non-internal IDs; the caller must authorize the admin."""
+        manager = getattr(self, "service_manager", None)
+        available = getattr(manager, "_extension_modules", {})
+        if not isinstance(services, list) or any(
+            not isinstance(name, str)
+            or classify_extension(available.get(name), name) != "non-internal"
+            for name in services
+        ):
+            raise ValueError("Expected a list of installed non-internal services")
+        selected = sorted(set(services))
+        write_json_file(
+            {**self.config, "services": selected}, self.config_fname, lock=self.lock
+        )
+        self.config["services"] = selected
 
     def update_merkleproof_settings(self, validate_bool):
         if validate_bool is True and self.info.get("pruned") is True:

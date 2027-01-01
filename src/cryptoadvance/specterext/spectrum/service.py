@@ -84,7 +84,7 @@ class SpectrumService(Service):
         # Check whether there is a Spectrum node in the node manager of Specter
         if self.is_spectrum_node_available:
             try:
-                self.spectrum_node.start_spectrum(app, self.data_folder)
+                self.spectrum_node.start_spectrum(app, self.ensure_data_folder())
             except BrokenCoreConnectionException as e:
                 logger.error(e)
         self.specter.checker.run_now()
@@ -105,7 +105,7 @@ class SpectrumService(Service):
             )
             app.specter.node_manager.nodes[spectrum_node_alias] = spectrum_node
             app.specter.node_manager.save_node(spectrum_node)
-        self.spectrum_node.start_spectrum(app, self.data_folder)
+        self.spectrum_node.start_spectrum(app, self.ensure_data_folder())
         self.activate_spectrum_node()
 
     def enable_spectrum(self, host, port, ssl, activate_spectrum_node=False):
@@ -118,7 +118,7 @@ class SpectrumService(Service):
             logger.debug("Creating a Spectrum node ...")
             spectrum_node = SpectrumNode(host=host, port=port, ssl=ssl)
             app.specter.node_manager.nodes[spectrum_node_alias] = spectrum_node
-        self.spectrum_node.start_spectrum(app, self.data_folder)
+        self.spectrum_node.start_spectrum(app, self.ensure_data_folder())
         if activate_spectrum_node:
             self.activate_spectrum_node()
 
@@ -134,7 +134,9 @@ class SpectrumService(Service):
         if not self.is_spectrum_node_available:
             raise Exception("No Spectrum node available. Cannot start Spectrum.")
         logger.info(f"Updating Spectrum node with {host}:{port} (ssl: {ssl})")
-        self.spectrum_node.update_electrum(host, port, ssl, app, self.data_folder)
+        self.spectrum_node.update_electrum(
+            host, port, ssl, app, self.ensure_data_folder()
+        )
 
     def activate_spectrum_node(self):
         """Makes the Spectrum node the new active node and saves it to disk"""

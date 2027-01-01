@@ -168,9 +168,11 @@ def gen(org, ext_id, isolated_client, devicename, tmpl_fs_source, dryrun):
 
         Here is how to get it to run in your development environment:
             pip3 install -e .
+            # Add "{org}.specterext.{ext_id}.service" to EXTENSION_LIST in
+            # your trusted Specter configuration before starting the server.
             python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
             # Point your browser to http://localhost:25441
-            # Click "Choose plugins" --> {ext_id}
+            # Click "Choose plugins" --> {ext_id}, then restart Specter
 
         If you want to package it, you can build it like this:
             python3 -m pip install --upgrade build

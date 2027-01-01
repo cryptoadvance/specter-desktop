@@ -6,6 +6,7 @@ from inspect import isclass
 from pathlib import Path
 from pkgutil import iter_modules
 import sys
+
 from typing import Dict, List
 
 from cryptoadvance.specter.config import ProductionConfig
@@ -22,6 +23,8 @@ from flask.blueprints import Blueprint
 
 from cryptoadvance.specter.util.specter_migrator import SpecterMigration
 
+from ...services.catalog import read_card
+from ...services.inventory import INTERNAL, classify_extension
 from ...services.service import Extension, ServiceOptionality
 from ...services import callbacks, ExtensionException
 from ...util.reflection import (
@@ -53,45 +56,103 @@ class ExtensionManager:
         # Ensuring security (especially for the CWD) is NOT done here but
         # in the corresponding (Production)Config
         logger.debug(f"EXTENSION_LIST = {app.config.get('EXTENSION_LIST')}")
-        class_list = get_classlist_of_type_clazz_from_modulelist(
-            Extension, app.config.get("EXTENSION_LIST", []), skip_missing=True
-        )
+        class_list = []
+        configured = {}
+        self._extension_modules = {}
+        self._catalog_only = {}
+        compare_map = {"alpha": 1, "beta": 2, "prod": 3}
+        declared = {}
+        for module in dict.fromkeys(app.config.get("EXTENSION_LIST", [])):
+            if module not in INTERNAL:
+                card = read_card(module)
+                if not card or classify_extension(module, card.id) != "non-internal":
+                    logger.warning(
+                        "No safe catalog declaration for %s; skipping", module
+                    )
+                    continue
+                if card.id in declared:
+                    raise ExtensionException(f"Duplicate extension ID: {card.id}")
+                declared[card.id] = module
+                if compare_map[self.devstatus_threshold] > compare_map[card.devstatus]:
+                    continue
+                if not specter.extension_enabled(module, card.id):
+                    self._extension_modules[card.id] = module
+                    self._catalog_only[card.id] = card
+                    continue
+            for clazz in get_classlist_of_type_clazz_from_modulelist(
+                Extension, [module], skip_missing=True
+            ):
+                if module not in INTERNAL and declared.get(clazz.id) != module:
+                    raise ExtensionException(f"Catalog identity mismatch: {module}")
+                class_list.append(clazz)
+                # Reflection accepts prefix matches. Only bind exact origins.
+                if clazz.__module__ == module:
+                    configured[clazz] = module
 
+        # CWD discovery imports every matching module before its identity or
+        # opt-in state can be checked. Never invoke it from the instance-policy
+        # manager, even in development. Explicit EXTENSION_LIST origins support
+        # editable local extension installs without pre-consent imports.
         if app.config.get("SERVICES_LOAD_FROM_CWD", False):
-            logger.info("----> starting service discovery dynamic")
-            dynamic_loaded_classes = get_subclasses_for_clazz_in_cwd(Extension)
-            for clazz in dynamic_loaded_classes:
-                logger.info(f"    Found {clazz.__name__}")
-            class_list.extend(dynamic_loaded_classes)
-        else:
-            logger.info("----> skipping service discovery dynamic")
+            logger.warning(
+                "SERVICES_LOAD_FROM_CWD ignored for extension activation; "
+                "configure trusted modules in EXTENSION_LIST instead"
+            )
         logger.info("----> starting service loading")
-        class_list = set(class_list)  # remove duplicates (shouldn't happen but  ...)
-        for clazz in class_list:
-            compare_map = {"alpha": 1, "beta": 2, "prod": 3}
+        # Validate before constructing anything or registering blueprints.
+        discovered = {}
+        for clazz in dict.fromkeys(class_list):
+            if clazz.id in discovered or clazz.id in self._catalog_only:
+                raise ExtensionException(f"Duplicate extension ID: {clazz.id}")
+            discovered[clazz.id] = clazz
+            module = configured.get(clazz)
+
+            if classify_extension(module, clazz.id) == "unknown":
+                logger.warning(
+                    "Unclassified extension %s (%s); inactive pending review",
+                    clazz.id,
+                    clazz.__module__,
+                )
+
+        for clazz in discovered.values():
+            # Unknown origins/identities are invalid, not a catalog policy tier.
+            # In particular, never construct them or import their controllers.
+            if classify_extension(configured.get(clazz), clazz.id) == "unknown":
+                continue
             if compare_map[self.devstatus_threshold] <= compare_map[clazz.devstatus]:
+                self._extension_modules[clazz.id] = configured[clazz]
+                if not self.extension_enabled(clazz.id):
+                    # Selection changed while importing; never start the runtime.
+                    continue
                 logger.info(
                     f"Loading Extension {clazz.__name__} from {clazz.__module__}"
                 )
                 # First configure the service
                 self.configure_service_for_module(clazz)
-                # Now activate it
                 self._services[clazz.id] = clazz(
-                    active=clazz.id in self.specter.config.get("services", []),
+                    active=True,
                     specter=self.specter,
                 )
                 self.specter.ext[clazz.id] = self._services[clazz.id]
                 # maybe register the blueprint
                 self.register_blueprint_for_ext(clazz, self._services[clazz.id])
-                self.register_devices_from_ext(self._services[clazz.id])
-                logger.info(f"Extension {clazz.__name__} activated ({clazz.devstatus})")
+
+                logger.info(f"Extension {clazz.__name__} loaded ({clazz.devstatus})")
             else:
                 logger.info(
                     f"Extension {clazz.__name__} not activated due to devstatus ( {self.devstatus_threshold} > {clazz.devstatus} )"
                 )
         logger.info("----> finished service processing")
-        self.callback_executor = CallbackExecutor(self.services)
+        self.callback_executor = CallbackExecutor(
+            self.services, enforce_opt_in=True, extension_enabled=self.extension_enabled
+        )
         self.execute_ext_callbacks(callbacks.afterExtensionManagerInit)
+
+    def register_selected_devices(self):
+        """Register globally enabled devices before per-user managers initialize."""
+        for ext in self._services.values():
+            if self.extension_enabled(ext.id):
+                self.register_devices_from_ext(ext)
 
     @classmethod
     def register_blueprint_for_ext(cls, clazz, ext):
@@ -183,6 +244,11 @@ class ExtensionManager:
                     app.register_blueprint(
                         bp, url_prefix=f"{ext_prefix}/{clazz.id}{bp_postfix}"
                     )
+                # Blueprint names, not URL prefixes, identify extension endpoints.
+                # In particular isolated-client extensions use another prefix.
+                app.extensions.setdefault("specter_extension_blueprints", {})[
+                    bp.name
+                ] = clazz.id
                 logger.info(f"  Mounted {bp} to {ext_prefix}/{clazz.id}{bp_postfix}")
             except AssertionError as e:
                 if str(e).startswith("A name collision"):
@@ -195,19 +261,20 @@ class ExtensionManager:
                     """
                     )
 
-    @classmethod
-    def register_devices_from_ext(cls, ext):
-        """extract the devices from the extension and appends all found one to
-        cryptoadvance.specter.devices
-        """
-        classes = cls.extract_thing_classes_from_extension("devices", Device, ext)
+    def register_devices_from_ext(self, ext):
+        """Register only devices belonging to a currently enabled discovery entry."""
+        if self._services.get(ext.id) is not ext or not self.extension_enabled(ext.id):
+            return
+        classes = self.extract_thing_classes_from_extension("devices", Device, ext)
         if not classes:
             return
         from cryptoadvance.specter.devices import __all__ as all_devices
 
         for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+            if device_class not in all_devices:
+                device_class.required_extension_id = ext.id
+                all_devices.append(device_class)
+                logger.debug(f"  Loaded Device {device_class}")
 
     @classmethod
     def register_callbacks_from_ext(cls, ext):
@@ -241,7 +308,7 @@ class ExtensionManager:
         for module in thing_modules:
             try:
                 classes.extend(
-                    get_classlist_of_type_clazz_from_modulelist(Device, [module])
+                    get_classlist_of_type_clazz_from_modulelist(thing_class, [module])
                 )
             except ModuleNotFoundError:
                 raise SpecterError(
@@ -257,11 +324,7 @@ class ExtensionManager:
                     But that module doesn't contain any devices.
             """
             )
-        from cryptoadvance.specter.devices import __all__ as all_devices
-
-        for device_class in classes:
-            all_devices.append(device_class)
-            logger.debug(f"  Loaded Device {device_class}")
+        return classes
 
     @classmethod
     def configure_service_for_module(cls, clazz):
@@ -332,6 +395,13 @@ class ExtensionManager:
         return self._services or {}
 
     @property
+    def catalog_sorted(self):
+        return sorted(
+            [*self._services.values(), *self._catalog_only.values()],
+            key=lambda entry: getattr(entry, "sort_priority", 0),
+        )
+
+    @property
     def services_sorted(self):
         service_names = sorted(
             self._services, key=lambda s: getattr(self._services[s], "sort_priority", 0)
@@ -358,14 +428,80 @@ class ExtensionManager:
         )
         return encrypted_data != {}
 
+    def extension_enabled(self, extension_id):
+        module = self._extension_modules.get(extension_id)
+        return self.specter.extension_enabled(module, extension_id)
+
+    @staticmethod
+    def menu_toggleable(ext):
+        """Whether a user may show/hide this extension in their sidebar."""
+        return getattr(ext, "visible_in_sidebar", False) and (
+            getattr(ext, "optionality", None) != ServiceOptionality.mandatory
+        )
+
+    def shown_in_menu(self, user, ext):
+        """Sidebar visibility of a loaded extension for this user.
+
+        The user's explicit choice wins; otherwise the extension's optionality
+        is its default (opt_out: shown, opt_in: hidden, mandatory: always).
+        """
+        if ext.id not in self._services or not self.extension_enabled(ext.id):
+            return False
+        if not getattr(ext, "visible_in_sidebar", False):
+            return False
+        optionality = getattr(ext, "optionality", ServiceOptionality.opt_in)
+        if optionality == ServiceOptionality.mandatory:
+            return True
+        if ext.id in (getattr(user, "services", None) or []):
+            return True
+        if ext.id in (getattr(user, "hidden_services", None) or []):
+            return False
+        return optionality == ServiceOptionality.opt_out
+
     def set_active_services(self, service_names_active):
         logger.debug(f"Setting these services active: {service_names_active}")
+        for extension_id in self._services:
+            if (
+                classify_extension(
+                    self._extension_modules.get(extension_id), extension_id
+                )
+                == "non-internal"
+                and self.extension_enabled(extension_id)
+                and extension_id not in service_names_active
+                and self.has_saved_extension_devices(extension_id)
+            ):
+                raise SpecterError(
+                    f"Cannot disable {extension_id}: saved devices use this extension. "
+                    "Back up and remove dependent wallets/devices first."
+                )
         self.specter.update_services(service_names_active)
-        for _, ext in self.services.items():
-            logger.debug(
-                f"Setting service '{ext.id}' active to {ext.id in service_names_active}"
-            )
-            ext.active = ext.id in service_names_active
+        for extension_id, ext in self.services.items():
+            ext.active = self.extension_enabled(extension_id)
+        self.register_selected_devices()
+
+    def has_saved_extension_devices(self, extension_id):
+        """Check every user's persisted devices before accepting a disable.
+
+        A live DeviceManager may not have reloaded a newly written device yet.
+        Use the already-registered class identities without importing add-ons.
+        """
+        from cryptoadvance.specter.devices import __all__ as all_devices
+        from cryptoadvance.specter.helpers import load_jsons
+
+        device_types = {
+            clazz.device_type
+            for clazz in all_devices
+            if getattr(clazz, "required_extension_id", None) == extension_id
+        }
+        if not device_types:
+            return False
+        for user in self.specter.user_manager.users:
+            # File aliases are unique; names are not. Keying by name can hide
+            # an extension device behind a later ordinary device of that name.
+            saved = load_jsons(user.device_manager.data_folder)
+            if any(device.get("type") in device_types for device in saved.values()):
+                return True
+        return False
 
     def get_service(self, plugin_id: str) -> Extension:
         """get an extension-instance by ID. Raises an ExtensionException if it doesn't find it."""

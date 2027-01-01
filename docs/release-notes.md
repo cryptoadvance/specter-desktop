@@ -1,11 +1,12 @@
 # Release Notes
 
-## Unreleased
+## v2.6.0 (unreleased)
 
 ### Upgrade notes
 
 - With embit 0.8.0, combined receive/change descriptors now display `<0;1>` (BIP-389) instead of `{0,1}`. Existing wallets need no conversion. #2774
 - Specter now rejects PSBTs with malformed Taproot script-path signature keys (`0x14`) before merging signatures. #2774
+- The macOS desktop app is now Apple Silicon only. Intel Macs no longer get a DMG or an `osx_x64` specterd: GitHub's Intel macOS runners repeatedly could not take the build and blocked whole releases. On an Intel Mac, install the pip package (`pip install cryptoadvance.specter`) or use Docker. #2819
 
 ## v2.5.0 December 10, 2026
 

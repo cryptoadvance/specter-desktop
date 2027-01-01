@@ -55,9 +55,15 @@ class Extension:
         self.active = active
         self.specter = specter
         self.data_folder = os.path.join(self.specter.data_folder, "extensions", self.id)
-        if not os.path.exists(self.data_folder):
-            logger.info(f"Creating extension data_folder {self.data_folder} ")
-            os.makedirs(self.data_folder)
+
+    def ensure_data_folder(self):
+        """Create storage when needed, not during catalog construction.
+
+        A global services flag alone is not per-user consent. Existing data
+        stays untouched until an extension actually uses its folder.
+        """
+        os.makedirs(self.data_folder, exist_ok=True)
+        return self.data_folder
 
     @classmethod
     def _storage_manager(cls):

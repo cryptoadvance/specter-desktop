@@ -25,7 +25,7 @@ module.exports = defineConfig({
     testIsolation: false,
     setupNodeEvents,
   },
-  env: {
+  expose: {
     broadcast_timeout: 8000,
   },
   includeShadowDom: false,

@@ -18,7 +18,7 @@ git push upstream v1.13.1
 That's it. The `Release` workflow on GitHub Actions takes it from here:
 
 - **`build-pip`** — builds the sdist/wheel and uploads them as artifacts.
-- **`build-specterd-{linux,windows,macos}`** — builds the `specterd` binary on each platform. macOS uses native `macos-15` (arm64) and `macos-15-intel` (x64) runners and smoke-tests each daemon before packaging. (`macos-14` was retired by GitHub — it now fails immediately with `The configuration 'macos-14-arm64-us-default' is not supported`.)
+- **`build-specterd-{linux,windows,macos}`** — builds the `specterd` binary on each platform. macOS builds on native `macos-15` (arm64 only) and smoke-tests the daemon before packaging. Intel macOS was dropped because the `macos-15-intel` pool repeatedly blocked releases (#2819); Intel Macs can use the pip package or Docker. (`macos-14` was retired by GitHub — it now fails immediately with `The configuration 'macos-14-arm64-us-default' is not supported`.)
 - **`build-electron-{linux,windows,macos}`** — builds the Electron apps using each platform's `specterd` artifact. Windows builds natively on `windows-latest` (no wine container: the old `electronuserland/builder:wine` job hung forever on ubuntu-26.04 runners); macOS signs + notarizes if `APPLE_CERTIFICATE_BASE64` et al. are configured.
 - **`create-release`** — collects all artifacts, verifies that every platform's daemon and installer is present, generates `SHA256SUMS`, signs it with the GPG key from the `GPG_PRIVATE_KEY` secret, generates a release body (with auto-generated "What's Changed" via `gh api .../generate-notes`), and creates a **draft** GitHub release.
 - **`publish-pip`** — publishes the pip package to PyPI via trusted publishing. Deliberately **last**: it needs `create-release`, so PyPI is only touched once every binary artifact and the draft release exist. PyPI uploads cannot be overwritten, which is exactly how v2.3.0 became a permanent partial release.
@@ -54,7 +54,13 @@ If download-page text, links, or signer fingerprints need to change, update the 
 
 If something fails mid-pipeline, re-running individual jobs is safe — they `actions/download-artifact` from prior jobs and overwrite existing release assets via `softprops/action-gh-release`. If the draft release already has assets from a stale run, delete the draft and re-run `create-release`.
 
-macOS builds are the most likely to fail due to Apple signing/notarization glitches. The workflow falls back to unsigned builds when `APPLE_CERTIFICATE_BASE64` is empty — useful for smoke-testing the pipeline on forks.
+Hosted macOS builds are unsigned when `APPLE_CERTIFICATE_BASE64` is empty. Check signing and notarization independently before publishing.
+
+### Recover a macOS runner capacity failure
+
+If `macos-15` could not take a job, wait for the tagged run to finish. On an [isolated Tart host](../utils/macos-runner/README.md) with macOS 26+ and Softnet 0.24+, verify the tag and run ID, then run `./utils/macos-runner/launch.py --isolated cryptoadvance/specter-desktop --release-run RUN_ID` from the checkout. This requires repository admin access. Both paths use `python -m venv`. The Tart Electron build is **unsigned** even if Apple credentials exist. Check the job summary and draft before publication.
+
+Confirm the temporary `MACOS_RUNS_ON` variable is gone after handoff. To roll back, remove a stale override as described in the Tart README and start a new attempt on hosted runners. Even a `-preN` tag triggers a separate GHCR build and can publish to PyPI upstream after draft creation.
 
 ## Validate a release candidate on a fork
 
@@ -83,10 +89,10 @@ The `-preN` tag creates a draft GitHub prerelease. PyPI publishing is disabled o
 
 Before accepting the candidate, record the workflow run URL and verify:
 
-- both macOS daemon jobs report the expected native architecture and pass `specterd --help`;
-- `specterd-v2.1.11-preN-osx_x64.zip`, `specterd-v2.1.11-preN-osx_arm64.zip`, and `Specter-v2.1.11-preN.dmg` are present;
-- `SHA256SUMS` contains those three artifacts;
+- the macOS daemon job reports arm64 and passes `specterd --help`;
+- `specterd-v2.1.11-preN-osx_arm64.zip` and `Specter-v2.1.11-preN.dmg` are present;
+- `SHA256SUMS` contains both artifacts;
 - the published prerelease and embedded daemon repository point to the selected fork;
-- the unsigned DMG launches, downloads, verifies, and relaunches on both a real Intel Mac and a real Apple Silicon Mac, including an upgrade with existing settings.
+- the unsigned DMG launches, downloads, verifies, and relaunches on a real Apple Silicon Mac, including an upgrade with existing settings.
 
 If the candidate changes, create `v2.1.11-pre2` (then `pre3`, and so on) at the new reviewed commit. Upstream still requires a secret-enabled signing/notarization validation before publication.

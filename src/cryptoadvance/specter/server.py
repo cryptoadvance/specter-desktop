@@ -330,7 +330,9 @@ def init_app(app: SpecterFlask, hwibridge=False, specter=None):
 
     scheduler.init_app(app)
     scheduler.start()
-    specter.service_manager.add_required_services_to_users(specter.user_manager.users)
+    # Existing users retain their saved selections. Do not silently enroll
+    # opt-out/mandatory add-ons at startup; bundled core routes are handled
+    # separately by the route gate, not by modifying per-user consent.
     logger.info("----> starting service callback_after_serverpy_init_app ")
     specter.service_manager.execute_ext_callbacks(
         after_serverpy_init_app, scheduler=scheduler

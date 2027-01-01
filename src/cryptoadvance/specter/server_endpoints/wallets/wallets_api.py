@@ -936,7 +936,9 @@ def txlist_to_csv(
                 tx["blockheight"] = "Unconfirmed"
         # For txs, the relevant amount is flow_amount
         if amount_logic == "flow":
-            tx["amount"] = tx["flow_amount"]
+            # Liquid txs have no flow_amount
+            tx["amount"] = tx.get("flow_amount")
+        amount = tx.get("amount", 9999)
         amount_price = "not supported"
         rate = "not supported"
         if tx.get("blocktime"):
@@ -950,8 +952,9 @@ def txlist_to_csv(
                 rate = float(rate)
                 if app.specter.unit == "sat":
                     rate = rate / 1e8
-                amount_price = float(tx["flow_amount"]) * rate
-                amount_price = round(amount_price * 100) / 100
+                if tx.get("flow_amount") is not None:
+                    amount_price = float(tx["flow_amount"]) * rate
+                    amount_price = round(amount_price * 100) / 100
                 if app.specter.unit == "sat":
                     rate = round(1 / rate)
             except SpecterError as se:
@@ -963,7 +966,9 @@ def txlist_to_csv(
             time.strftime("%Y-%m-%d", time.localtime(timestamp)),
             label,
             tx["category"],
-            round(tx.get("amount", 9999), (0 if app.specter.unit == "sat" else 8)),
+            None
+            if amount is None
+            else round(amount, (0 if app.specter.unit == "sat" else 8)),
             amount_price,
             rate,
             tx["txid"],
@@ -1076,6 +1081,7 @@ def wallet_addresses_list_to_csv(addresses_list):
 def process_txlist(txlist, idx=0, limit=100, search=None, sortby=None, sortdir="asc"):
     """Prepares the txlist for the ui filtering it with the search-criterias and sorting it
     returns a tuple of the txlist and the pagecount
+    address, label and the amounts can be None or missing, e.g. for Liquid
     """
     if search:
         search_lower = search.lower()
@@ -1086,17 +1092,18 @@ def process_txlist(txlist, idx=0, limit=100, search=None, sortby=None, sortdir="
             or (
                 any(search in address for address in tx["address"])
                 if isinstance(tx["address"], list)
-                else search in tx["address"]
+                else search in (tx["address"] or "")
             )
             or (
                 any(search_lower in label.lower() for label in tx.get("label", ""))
                 if isinstance(tx.get("label", ""), list)
-                else search_lower in tx.get("label", "").lower()
+                else search_lower in (tx.get("label") or "").lower()
             )
             or (
                 any(search in str(amount) for amount in tx["amount"])
-                if isinstance(tx["flow_amount"], list)
-                else search in str(tx["flow_amount"])
+                if isinstance(tx.get("flow_amount"), list)
+                else tx.get("flow_amount") is not None
+                and search in str(tx["flow_amount"])
             )
             or search in str(tx["confirmations"])
             or search in str(tx["time"])
@@ -1104,12 +1111,12 @@ def process_txlist(txlist, idx=0, limit=100, search=None, sortby=None, sortdir="
             in str(format(datetime.fromtimestamp(tx["time"]), "%d.%m.%Y %H:%M"))
             or (
                 float(search.split(" ")[1]) > tx["amount"]
-                if search.split(" ")[0] == "<"
+                if search.split(" ")[0] == "<" and tx.get("amount") is not None
                 else False
             )
             or (
                 float(search.split(" ")[1]) < tx["amount"]
-                if search.split(" ")[0] == ">"
+                if search.split(" ")[0] == ">" and tx.get("amount") is not None
                 else False
             )
         ]
@@ -1128,7 +1135,8 @@ def process_txlist(txlist, idx=0, limit=100, search=None, sortby=None, sortdir="
                         )[0].lower()
                 elif isinstance(val, str):
                     final = val.lower()
-            return final
+            # None can't be compared, so those go first
+            return final is not None, final
 
         txlist = sorted(txlist, key=sort, reverse=sortdir != "asc")
     if limit:

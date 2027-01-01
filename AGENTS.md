@@ -7,7 +7,7 @@ Guidelines for AI contributors working on specter-desktop.
 Specter Desktop is a GUI for Bitcoin Core & Electrum optimized for airgapped hardware wallets. It's a Flask web app that manages multisig wallets, coordinates hardware wallet signing via HWI, and handles PSBT-based transaction workflows.
 
 **License:** MIT
-**Stack:** Python 3.9-3.10, Flask, Jinja2 templates, plain JavaScript (no frameworks), JSON file persistence, PyInstaller for desktop builds
+**Stack:** Python 3.10-3.12, Flask, Jinja2 templates, plain JavaScript (no frameworks), JSON file persistence, PyInstaller for desktop builds
 **Status:** Reviving. Last release v2.1.1 (2025-01-03). Release pipeline recently migrated to GitHub Actions. See "Current State" section at the bottom.
 
 ## Architecture (Quick Reference)
@@ -63,7 +63,7 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 # → http://127.0.0.1:25441/
 ```
 
-**Python version:** 3.9 or 3.10 required. 3.11+ will break on some dependencies.
+**Python version:** 3.10-3.12 supported by `pyproject.toml`; test and package with the repository-pinned dependencies.
 
 ## CI/CD
 
@@ -82,8 +82,9 @@ python3 -m cryptoadvance.specter server --config DevelopmentConfig --debug
 | Extension Compat | `extension-compat.yml` | PR touching `requirements.*`/`pyproject.toml` | Installs full lock, imports every bundled extension, runs `pip check` |
 | specterd Build Smoke | `test-specterd-build.yml` | PR touching `pyinstaller/`, `requirements*`, `src/**` | Builds specterd on Linux and runs `--help` |
 | Electron Smoke | `electron-smoketest.yml` | PR touching `pyinstaller/electron/**` | Smoke test Electron packaging |
+| Electron macOS | `electron-macos.yml` | `workflow_call` from `release.yml` | Builds the macOS DMG; caller passes Apple secrets only on the hosted route |
 
-All workflows use public GitHub-hosted runners (`ubuntu-latest` / `ubuntu-22.04` / `windows-latest` / `macos-15` / `macos-15-intel`). **No private runners.**
+Workflows use GitHub-hosted runners by default. For failed macOS release jobs only, a maintainer can use disposable Tart VMs via `utils/macos-runner/launch.py --isolated OWNER/REPO --release-run RUN_ID` (see [release guide](docs/release-guide.md)). The fallback DMG is unsigned. Never run PR jobs on these VMs.
 
 ### Test workflow — `test.yml`
 
@@ -105,10 +106,10 @@ Triggers on tags matching `v[0-9]+.[0-9]+.[0-9]+` (and `-*` suffixes for pre-rel
 1. **`build-pip`** — Builds the pip package (sdist/wheel) and uploads it as an artifact. Version derived from tag with `-pre` → `rc` PEP 440 mapping.
 2. **`build-specterd-linux`** — PyInstaller build on `ubuntu-latest`. Produces `specterd-<version>-x86_64-linux-gnu.zip`.
 3. **`build-specterd-windows`** — PyInstaller build on `windows-latest`. Produces `specterd-<version>-win64.zip`. Installs `colorama` (Windows-only transitive dep of click that isn't in the lock file).
-4. **`build-specterd-macos`** — PyInstaller build matrix: `macos-15` (Apple Silicon) produces `specterd-<version>-osx_arm64.zip`, `macos-15-intel` (Intel) produces `specterd-<version>-osx_x64.zip`. Both are standard free-tier runners. **`macos-14` was retired by GitHub** — using it fails instantly with `The configuration 'macos-14-arm64-us-default' is not supported`.
+4. **`build-specterd-macos`** — PyInstaller build on `macos-15` (Apple Silicon) produces `specterd-<version>-osx_arm64.zip`. **Intel macOS was dropped** (#2819): the `macos-15-intel` pool repeatedly could not take the job and blocked releases; Intel Macs can use pip or Docker. **`macos-14` was retired by GitHub** — using it fails instantly with `The configuration 'macos-14-arm64-us-default' is not supported`.
 5. **`build-electron-linux`** — Needs `build-specterd-linux`. Downloads specterd artifact, wraps in Electron, produces `specter_desktop-<version>-x86_64-linux-gnu.tar.gz`.
 6. **`build-electron-windows`** — Needs `build-specterd-windows`. Builds **natively on `windows-latest`** (no wine, no container) and produces `Specter-Setup-<version>.exe`. The old `electronuserland/builder:wine` job hung for 6 h during the rcedit step once `ubuntu-latest` moved to ubuntu-26.04 (`vm.mmap_rnd_bits=32` breaks wine 11.0; see the comment in `release.yml`).
-7. **`build-electron-macos`** — Needs `build-specterd-macos`. Universal-ish build on `macos-15`. **Code signing is conditional**: if `APPLE_CERTIFICATE_BASE64` secret is set, imports cert into a temporary keychain and signs; otherwise builds unsigned. Removes hardcoded provisioning profile from `package.json` on the fly.
+7. **`build-electron-macos`** — Needs `build-specterd-macos`. Calls the reusable `electron-macos.yml` (job shows as `Build Electron (macOS) / Package`). arm64-only DMG on `macos-15` (a universal app would launch on Intel and fail for lack of an x64 specterd). **Code signing is conditional**: if `APPLE_CERTIFICATE_BASE64` secret is set, imports cert into a temporary keychain and signs; otherwise builds unsigned. Removes hardcoded provisioning profile from `package.json` on the fly.
 8. **`create-release`** — Gathers all artifacts, **verifies every platform's daemon and installer is present**, computes combined `SHA256SUMS`, creates the GitHub Release, uploads binaries.
 9. **`publish-pip`** — Publishes the pip package to PyPI via **trusted publishing** (no `TWINE_PASSWORD` secret needed when configured on PyPI; falls back to token auth otherwise). Needs `create-release`, so PyPI is only touched after every binary and the draft release exist — PyPI uploads cannot be overwritten. Only publishes when `github.repository == 'cryptoadvance/specter-desktop'`.
 10. **`trigger-docker`** — Dispatches to `lncm/docker-specter-desktop` so Aaron's Docker build picks up the tag. A missing or invalid `AARON_TOKEN` warns and is recorded in the job summary, but never fails the run — the `ghcr.io` image is built independently by `docker-tag.yml` on the tag push.
@@ -123,7 +124,7 @@ Triggers on tags matching `v[0-9]+.[0-9]+.[0-9]+` (and `-*` suffixes for pre-rel
 - macOS Electron app (produced by `build-electron-macos`)
 - `SHA256SUMS` (combined checksums, created by `create-release`)
 
-**macOS builds are now automated** (Apple Silicon free tier). x86_64 macOS requires a paid runner and is disabled.
+**macOS builds are automated** on the Apple Silicon free tier. Intel macOS is not built (#2819).
 
 ### Release-related secrets (GitHub)
 
@@ -245,7 +246,7 @@ Extensions live in `specterext` namespace packages. Each extension:
 
 - **Last release:** v2.1.1 (2025-01-03) — no release on the new GH Actions pipeline yet; first tagged run will exercise it end-to-end.
 - **CI migration complete:** Cirrus CI and GitLab CI retired; all workflows now on GitHub Actions. See `docs/ci-migration-evidence.md`.
-- **macOS automation:** now covered on Apple Silicon free tier; x86_64 macOS gated on paid runner.
+- **macOS automation:** Apple Silicon only; Intel macOS dropped (#2819).
 - **Black linter:** reconfigured to pin python-3.12 + `psf/black@26.3.0` action + black version 22.3.0 (worked around 3.14 incompatibility). Verify green state in CI before assuming.
 - **Issue/PR backlog:** refreshed counts not captured here — use `gh issue list` / `gh pr list` for current state.
 - **Goal:** Revive with biweekly tested releases, shake out the new release pipeline, triage issues.

@@ -3,6 +3,7 @@ import json
 import logging
 import pathlib
 from flask_babel import lazy_gettext as _
+from ..specter_error import SpecterError
 
 from cryptoadvance.specter.devices.bitcoin_core import BitcoinCore, BitcoinCoreWatchOnly
 
@@ -30,8 +31,14 @@ class DeviceManager:
     """
 
     # of them via json-files in an empty data folder
-    def __init__(self, data_folder):
+    def __init__(self, data_folder, service_manager=None):
+        self.service_manager = service_manager
         self.update(data_folder=data_folder)
+
+    def __deepcopy__(self, memo):
+        # Device clones must keep the live manager, not copy its RPC/Specter graph.
+        memo[id(self)] = self
+        return self
 
     def update(self, data_folder=None):
         if data_folder is not None:
@@ -43,10 +50,24 @@ class DeviceManager:
         devices = {}
         devices_files = load_jsons(self.data_folder, key="name")
         for device_alias in devices_files:
+            device_type = devices_files[device_alias]["type"]
+            device_class = get_device_class(device_type)
+            if self.service_manager is not None and (
+                device_class.device_type != device_type
+                or device_class not in self.supported_devices
+            ):
+                # A disabled extension is not imported on a cold start. Keep
+                # its JSON untouched for re-enabling, rather than loading it
+                # as GenericDevice (or exposing a disabled class in this
+                # process). The same rule rejects unrecognized device types.
+                logger.warning(
+                    "Device type %s unavailable; leaving %s on disk",
+                    device_type,
+                    device_alias,
+                )
+                continue
             fullpath = os.path.join(self.data_folder, "%s.json" % device_alias)
-            devices[devices_files[device_alias]["name"]] = get_device_class(
-                devices_files[device_alias]["type"]
-            ).from_json(
+            devices[devices_files[device_alias]["name"]] = device_class.from_json(
                 devices_files[device_alias],
                 self,
                 default_alias=device_alias,
@@ -59,6 +80,11 @@ class DeviceManager:
         return sorted(self.devices.keys())
 
     def add_device(self, name, device_type, keys):
+        device_class = get_device_class(device_type)
+        if device_class not in self.supported_devices or (
+            self.service_manager is not None and device_class.device_type != device_type
+        ):
+            raise SpecterError("Device type unavailable")
         device_alias = create_unique_id(name)
         fullpath = os.path.join(self.data_folder, "%s.json" % device_alias)
         i = 2
@@ -72,9 +98,7 @@ class DeviceManager:
             if key not in non_dup_keys:
                 non_dup_keys.append(key)
         keys = non_dup_keys
-        device = get_device_class(device_type)(
-            name, device_alias, keys, "", fullpath, self
-        )
+        device = device_class(name, device_alias, keys, "", fullpath, self)
         write_device(device, fullpath)
         self.update()  # reload files
         return device
@@ -100,7 +124,16 @@ class DeviceManager:
 
     @property
     def supported_devices(self):
-        return all_device_classes
+        # Keep registered classes for stored devices, but recheck every new use.
+        return [
+            cls
+            for cls in all_device_classes
+            if not getattr(cls, "required_extension_id", None)
+            or (
+                self.service_manager is not None
+                and self.service_manager.extension_enabled(cls.required_extension_id)
+            )
+        ]
 
     def supported_devices_for_chain(self, specter):
         """Devices which you can create via the UI. BitcoinCoreWatchonly is not among them
@@ -109,19 +142,19 @@ class DeviceManager:
         if not specter.chain:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.device_type not in ["bitcoincore", "elementscore"]
             ]
         elif specter.is_liquid:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.liquid_support
             ]
         else:
             device_classes = [
                 device_class
-                for device_class in all_device_classes
+                for device_class in self.supported_devices
                 if device_class.bitcoin_core_support
             ]
         if BitcoinCoreWatchOnly in device_classes:

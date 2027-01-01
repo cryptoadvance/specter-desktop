@@ -223,7 +223,7 @@
             // Set address-label
             if (Array.isArray(this.tx.address)) {
                 this.address.innerText = this.hideSensitiveInfo ? '#########' : `${this.tx.address.length} {{ _("Recipients") }}`;
-            } else {
+            } else if (this.tx.address) {
                 if (this.hideSensitiveInfo) {
                     this.address.innerHTML = '#########';
                 } else {
@@ -238,18 +238,15 @@
                 }
             }
             
-            // Set amount
-            if (this.mode == 'utxo') {
-                this.amount = parseFloat(this.tx.amount.toFixed(8))
-            } else {
-                if (this.tx.flow_amount) {
-                    this.amount = parseFloat(this.tx.flow_amount.toFixed(8))
-                } else {
-                    this.amount = parseFloat(this.tx.amount.toFixed(8))
-                }
+            // Set amount, Liquid txs don't have one in the history
+            let amount = this.tx.amount
+            if (this.mode != 'utxo' && this.tx.flow_amount) {
+                amount = this.tx.flow_amount
             }
+            const hasAmount = amount != null
+            this.amount = hasAmount ? parseFloat(amount.toFixed(8)) : 0
 
-            if (!this.price || !this.symbol || this.amount == 1e-8 || this.hideSensitiveInfo) {
+            if (!hasAmount || !this.price || !this.symbol || this.amount == 1e-8 || this.hideSensitiveInfo) {
                 this.amountPrice.innerText = '';
                 this.amountPrice.classList.add('hidden');
             } else {
@@ -272,7 +269,7 @@
             } else {
                 if(this.hideSensitiveInfo){
                     this.amountText.innerHTML = '#########';
-                }else{
+                }else if(hasAmount){
                     this.amountText.innerHTML = `${numberWithCommas(this.amount.toString())}`;
                     if("assetlabel" in this.tx){ // liquid
                         if (Array.isArray(this.tx.assetlabel)) { // multiple assets

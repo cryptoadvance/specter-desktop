@@ -9,6 +9,7 @@ from flask import g, redirect, render_template, request, url_for, request
 from flask.wrappers import Response, Request
 from flask_babel import lazy_gettext as _
 from flask_wtf.csrf import CSRFError
+from flask_login import current_user
 from werkzeug.exceptions import MethodNotAllowed, NotFound
 
 from ..server_endpoints import flash
@@ -201,6 +202,25 @@ def server_error_405(e):
 
 
 ########## on every request ###############
+@app.before_request
+def require_extension_opt_in():
+    """Deny extension views before their decorators or request callbacks run.
+
+    Static catalog assets are not operational endpoints. This is only the
+    request gate; extension callbacks and initialization need separate gating.
+    """
+    extension_id = app.extensions.get("specter_extension_blueprints", {}).get(
+        request.blueprint
+    )
+    if extension_id is None or request.endpoint.endswith(".static"):
+        return
+    # Do not let a self-reported reserved ID bypass classification. Internal
+    # routes keep their own authentication (the websocket has no session).
+    manager = app.specter.service_manager
+    if not manager.extension_enabled(extension_id):
+        return "Extension is not enabled for this instance", 403
+
+
 @app.before_request
 def selfcheck():
     """check status before every request"""

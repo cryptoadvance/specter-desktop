@@ -14,3 +14,64 @@
 </div>
 
 {%- endmacro %}
+
+{% macro selectable_plugin_card(plugin, selected_services, can_select, internal_services) -%}
+{# Only loaded extensions have a blueprint, so only they can link to their page. #}
+{% set page_url = None if plugin.catalog_only or (plugin.id not in internal_services and plugin.id not in selected_services) else url_for(plugin.id + '_endpoint.index') %}
+{% set enabled = plugin.id in selected_services %}
+{% set repo = (repo_links or {}).get(plugin.id) %}
+<div class="relative bg-dark-800 border-2 border-dark-700 rounded-xl p-4 flex flex-col justify-between {{ 'hover:border-accent' if page_url }}" data-cy="plugin-card-{{ plugin.id }}">
+    {% if repo %}
+    <a href="{{ repo[0] }}" target="_blank" rel="noopener noreferrer" title="{{ repo[0] }}" class="absolute flex items-center gap-1 text-xs text-dark-200 hover:text-white" style="top: 0.75rem; right: 0.75rem; max-width: 60%;" data-cy="plugin-repo-{{ plugin.id }}">
+        <img src="{{ url_for('static', filename='img/github.svg') }}" class="w-4 h-4" alt="GitHub">
+        <span class="truncate">{{ repo[1] }}</span>
+    </a>
+    {% endif %}
+    {% if plugin.icon %}
+        {% set icon_url = url_for(plugin.id + '_endpoint.static', filename=plugin.icon) %}
+    {% elif plugin.catalog_icon %}
+        {% set icon_url = url_for('services_endpoint.catalog_icon', service_id=plugin.id) %}
+    {% else %}
+        {% set icon_url = url_for('static', filename='img/ghost.png') %}
+    {% endif %}
+    {% if page_url %}<a href="{{ page_url }}" class="block" data-cy="plugin-link-{{ plugin.id }}">{% else %}<div>{% endif %}
+        <img src="{{ icon_url }}" class="w-12 h-12" alt="">
+        <div class="plugin_name text-lg {{ 'hover:underline' if page_url }}">{{ plugin.name }}</div>
+        <div class="plugin_description text-sm">{{ plugin.desc }}</div>
+    {% if page_url %}</a>{% else %}</div>{% endif %}
+    <div class="mt-3">
+    {% if plugin.id in internal_services %}
+        <p class="text-dark-200 text-sm">{{ _("Core service") }}</p>
+    {% else %}
+        {% if enabled and plugin.catalog_only %}
+            <p class="text-dark-200 text-sm">{{ _("Activation pending. Restart Specter manually to load this extension.") }}</p>
+        {% elif enabled %}
+            <p class="text-dark-200 text-sm">{{ _("Enabled for this instance; some changes may require a manual restart.") }}</p>
+        {% else %}
+            <p class="text-dark-200 text-sm">{{ _("Disabled for this instance") }}</p>
+        {% endif %}
+        {% if can_select %}
+        <form method="POST" action="{{ url_for('services_endpoint.select_service', service_id=plugin.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if enabled %}
+            <button class="button w-full mt-3 mb-0 bg-dark-600 hover:bg-dark-500 text-white" type="submit" name="action" value="disable" data-cy="plugin-disable-{{ plugin.id }}">{{ _("Disable") }}</button>
+            {% else %}
+            <button class="button w-full mt-3 mb-0 bg-accent text-white" type="submit" name="action" value="enable" data-cy="plugin-enable-{{ plugin.id }}">{{ _("Enable") }}</button>
+            {% endif %}
+        </form>
+        {% endif %}
+    {% endif %}
+    {% if menu_state and plugin.id in menu_state %}
+        <form method="POST" action="{{ url_for('services_endpoint.set_menu_visibility', service_id=plugin.id) }}" class="mt-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="show" value="0">
+            <label class="flex items-center gap-2 text-sm cursor-pointer" style="width: fit-content;">
+                <input type="checkbox" name="show" value="1" {{ 'checked' if menu_state[plugin.id] }} onchange="this.form.submit()" data-cy="plugin-menu-{{ plugin.id }}">
+                {{ _("Show in menu") }}
+            </label>
+            <noscript><button class="button mt-2" type="submit">{{ _("Save menu visibility") }}</button></noscript>
+        </form>
+    {% endif %}
+    </div>
+</div>
+{%- endmacro %}

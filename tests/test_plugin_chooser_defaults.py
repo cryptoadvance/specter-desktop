@@ -2,6 +2,7 @@
 import re
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 
@@ -66,6 +67,7 @@ class PluginChooserDefaultsTest(unittest.TestCase):
 
         page = env.get_template("services/choose.jinja").render(
             services=manager.services_sorted,
+            selected_services=["prod", "beta", "alpha"],
             is_login_disabled=False,
             url_for=url_for,
             _=lambda text: text,
@@ -74,12 +76,53 @@ class PluginChooserDefaultsTest(unittest.TestCase):
             self.assertRegex(
                 page,
                 re.compile(
-                    r'<img src="/static/img/ghost.png"[^>]*>\s*<div class="">\s*'
-                    r'<div class="plugin_name text-lg">' + status + r" without icon",
+                    r'<img src="/static/img/ghost.png"[^>]*>\s*'
+                    r'<div class="plugin_name text-lg[^"]*">'
+                    + status
+                    + r" without icon",
                     re.DOTALL,
                 ),
             )
         self.assertIn(("prod_endpoint.static", "logo.png"), filenames)
+        # Loaded extensions link to their page again (regression in #2794).
+        for status in ("prod", "beta", "alpha"):
+            self.assertIn(f'<a href="/{status}_endpoint.index" class="block"', page)
+
+    def test_disabled_loaded_addon_has_no_page_link_and_menu_has_no_js_fallback(self):
+        templates = (
+            Path(__file__).resolve().parents[1] / "src/cryptoadvance/specter/templates"
+        )
+        env = Environment(loader=FileSystemLoader(str(templates)))
+        template = env.from_string(
+            "{% from 'services/components/plugin_card.jinja' import selectable_plugin_card with context %}"
+            "{{ selectable_plugin_card(card, selected, False, internal) }}"
+        )
+        card = SimpleNamespace(
+            id="addon",
+            name="Addon",
+            desc="Test extension",
+            icon=None,
+            catalog_only=False,
+            catalog_icon=None,
+        )
+        context = dict(
+            card=card,
+            url_for=lambda endpoint, **kwargs: "/" + endpoint,
+            _=lambda text: text,
+            csrf_token=lambda: "csrf",
+            repo_links={},
+        )
+        disabled = template.render(**context, selected=[], internal=[], menu_state={})
+        assert 'data-cy="plugin-link-addon"' not in disabled
+        enabled = template.render(
+            **context, selected=["addon"], internal=[], menu_state={"addon": True}
+        )
+        assert 'data-cy="plugin-link-addon"' in enabled
+        assert "<noscript><button" in enabled
+        internal = template.render(
+            **context, selected=[], internal=["addon"], menu_state={}
+        )
+        assert 'data-cy="plugin-link-addon"' in internal
 
 
 if __name__ == "__main__":
