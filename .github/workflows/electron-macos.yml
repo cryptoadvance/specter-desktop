@@ -1,0 +1,239 @@
+name: Package Electron for macOS
+
+on:
+  workflow_call:
+    inputs:
+      runner_json:
+        type: string
+        required: true
+    secrets:
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE_BASE64:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PROVISIONING_PROFILE_BASE64:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: '3.10'
+
+jobs:
+  package:
+    name: Package
+    runs-on: ${{ fromJSON(inputs.runner_json || '"macos-15"') }}
+    timeout-minutes: 40
+    # Read-only: this job may run on a maintainer-attended self-hosted VM.
+    permissions:
+      contents: read
+    env:
+      HAVE_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/setup-node@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          node-version: '22'
+
+      - name: Use self-hosted toolchain
+        if: runner.environment != 'github-hosted'
+        run: |
+          # The Tart template provides these; see utils/macos-runner/README.md.
+          # Its Homebrew also links a newer node into /opt/homebrew/bin, so put
+          # the keg-only node@22 first for this and all later steps.
+          NODE22="$(brew --prefix node@22)/bin"
+          echo "$NODE22" >> "$GITHUB_PATH"
+          python${{ env.PYTHON_VERSION }} --version
+          "$NODE22/node" -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
+
+      - name: Install system dependencies
+        run: brew install libusb
+
+      - name: Install Python packages
+        run: |
+          python${{ env.PYTHON_VERSION }} -m venv .buildenv
+          source .buildenv/bin/activate
+          pip install -r requirements.txt --require-hashes
+          pip install -e ".[test]"
+          pip install -e .
+
+      - name: Download specterd macOS ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: specterd-macos-arm64
+          path: ./release-artifacts
+
+      - name: Cache Electron binaries
+        # No shared cache writes from a self-hosted VM.
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-mac-${{ hashFiles('pyinstaller/electron/package-lock.json') }}
+          restore-keys: electron-mac-
+
+      - name: Import code signing certificate
+        if: env.HAVE_APPLE_CERT == 'true' && runner.environment == 'github-hosted'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          # Create temporary keychain
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Import certificate
+          echo "$APPLE_CERTIFICATE" | base64 --decode > $RUNNER_TEMP/certificate.p12
+          security import $RUNNER_TEMP/certificate.p12 \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          # Import provisioning profile if available
+          if [ -n "${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}" ]; then
+            echo "${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}" | base64 --decode > $RUNNER_TEMP/profile.provisionprofile
+            mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+            cp $RUNNER_TEMP/profile.provisionprofile ~/Library/MobileDevice/Provisioning\ Profiles/
+          fi
+
+      - name: Prepare Electron build
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/}
+          source .buildenv/bin/activate
+          mkdir -p pyinstaller/dist/arm64
+          cd release-artifacts
+          unzip "specterd-${VERSION}-osx_arm64.zip" -d ../pyinstaller/dist/arm64
+          cd ..
+          cd pyinstaller/electron
+          npm ci
+          node ./set-version.js "$VERSION" ../dist/arm64/specterd arm64 "$GITHUB_REPOSITORY"
+          node -e "
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const { isValidSha256 } = require('./src/version-data');
+            const data = require('./version-data.json');
+            for (const arch of ['arm64']) {
+              if (!isValidSha256(data.sha256[arch])) throw new Error('Missing valid ' + arch + ' specterd hash');
+              const binary = fs.readFileSync('../dist/' + arch + '/specterd');
+              const actual = crypto.createHash('sha256').update(binary).digest('hex');
+              if (data.sha256[arch] !== actual) throw new Error('Incorrect ' + arch + ' specterd hash');
+            }
+          "
+          cd ../..
+
+      - name: Patch electron-builder config for CI
+        run: |
+          cd pyinstaller/electron
+          # Update package.json mac config for CI:
+          # - Remove hardcoded provisioning profile path
+          # - If no signing cert, remove identity to build unsigned
+          node -e "
+            const pkg = require('./package.json');
+            delete pkg.build.mac.provisioningProfile;
+            if (!process.env.APPLE_CERTIFICATE) {
+              pkg.build.mac.identity = null;  // build unsigned
+            }
+            require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          "
+          cd ../..
+        env:
+          APPLE_CERTIFICATE: ${{ runner.environment == 'github-hosted' && secrets.APPLE_CERTIFICATE_BASE64 || '' }}
+
+      - name: Build Electron app
+        run: |
+          cd pyinstaller/electron
+          cp -R ../../src/cryptoadvance/specter/static/fonts \
+                ../../src/cryptoadvance/specter/static/output.css \
+                ../../src/cryptoadvance/specter/static/typography.css .
+          # Retry: electron-builder downloads from github.com occasionally 502
+          # (see release run 24636274855).
+          attempt=0
+          until npm run dist -- --mac; do
+            attempt=$((attempt + 1))
+            if [ $attempt -ge 3 ]; then
+              echo "electron-builder failed after $attempt attempts"; exit 1
+            fi
+            echo "Attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          cd ../..
+        env:
+          # electron-builder reads these for notarization
+          APPLE_ID: ${{ runner.environment == 'github-hosted' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.environment == 'github-hosted' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.environment == 'github-hosted' && secrets.APPLE_TEAM_ID || '' }}
+
+      - name: Smoke test arm64 Electron package
+        run: |
+          APP_PATH=pyinstaller/electron/dist/mac-arm64/Specter.app
+          ELECTRON_BINARY="$APP_PATH/Contents/MacOS/Specter"
+          ASAR_PATH="$APP_PATH/Contents/Resources/app.asar"
+
+          ARCHS=$(lipo -archs "$ELECTRON_BINARY")
+          echo "Electron architectures: $ARCHS"
+          # arm64 only: a universal app would launch on Intel and then fail
+          # for lack of an x64 specterd (as v2.1.11 did).
+          test "$ARCHS" = arm64
+
+          ASAR_CONTENTS=$(pyinstaller/electron/node_modules/.bin/asar list "$ASAR_PATH")
+          echo "$ASAR_CONTENTS" | grep -qx '/src/splash.html'
+          echo "$ASAR_CONTENTS" | grep -qx '/version-data.json'
+          node -e "
+            const asar = require('./pyinstaller/electron/node_modules/@electron/asar');
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const data = JSON.parse(asar.extractFile(process.argv[1], 'version-data.json').toString());
+            if (data.repository !== process.env.GITHUB_REPOSITORY) throw new Error('Incorrect packaged repository');
+            for (const arch of ['arm64']) {
+              const binary = fs.readFileSync('pyinstaller/dist/' + arch + '/specterd');
+              const expected = crypto.createHash('sha256').update(binary).digest('hex');
+              if (data.sha256[arch] !== expected) throw new Error('Incorrect packaged ' + arch + ' specterd hash');
+            }
+          " "$ASAR_PATH"
+
+      - name: Package release
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/}
+          mkdir -p release
+          DMG_FILES=(pyinstaller/electron/dist/Specter-*.dmg)
+          if [ "${#DMG_FILES[@]}" -ne 1 ] || [ ! -f "${DMG_FILES[0]}" ]; then
+            echo "Expected exactly one arm64 DMG, found: ${DMG_FILES[*]}"
+            exit 1
+          fi
+          cp "${DMG_FILES[0]}" "release/Specter-${VERSION}.dmg"
+          test -s "release/Specter-${VERSION}.dmg"
+
+      - name: Flag unsigned DMG
+        if: runner.environment != 'github-hosted' || env.HAVE_APPLE_CERT != 'true'
+        run: |
+          echo '### macOS DMG: unsigned and not notarized' >> "$GITHUB_STEP_SUMMARY"
+          echo '::warning::Unsigned macOS DMG. Verify before publishing the draft.'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-macos
+          path: release/Specter-*

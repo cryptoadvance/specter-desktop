@@ -93,6 +93,9 @@ jobs:
       - name: Fetch version tag
         run: git fetch --no-tags https://github.com/cryptoadvance/specter-desktop.git refs/tags/v1.0.0:refs/tags/v1.0.0
 
+      - name: Test release runner handoff and signing policy (offline)
+        run: python -m unittest discover -s utils/macos-runner
+
       - name: Run pytest
         run: >
           pytest
