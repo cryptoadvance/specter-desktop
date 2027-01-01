@@ -19,8 +19,9 @@ from unittest.mock import MagicMock
 
 import pytest
 from hwilib.common import Chain
-from hwilib.errors import ActionCanceledError, BadArgumentError
+from hwilib.errors import ActionCanceledError, BadArgumentError, DeviceBusyError
 
+from cryptoadvance.specter.devices.hwi import specter_diy
 from cryptoadvance.specter.devices.hwi.specter_diy import (
     SpecterClient,
     SpecterDIYNetworkMismatchError,
@@ -232,3 +233,44 @@ def test_network_mismatch_ignores_a_non_hardened_path_for_the_hint():
     msg = str(excinfo.value)
     assert "which doesn't match the requested derivation" in msg
     assert "Testnet, Signet or Regtest" not in msg
+
+
+class _Port:
+    def __init__(self, device, vid=None, pid=None):
+        self.device, self.vid, self.pid = device, vid, pid
+        self.description = device
+        self.hwid = "n/a" if vid is None else f"USB VID:PID={vid:04X}:{pid:04X}"
+
+
+_PORTS = [
+    _Port("/dev/native", 0xF055, 0x9800),
+    _Port("/dev/uart", 0x1A86, 0x55D3),
+    _Port("/dev/other", 0x0403, 0x6001),
+    _Port("/dev/bluetooth"),
+]
+
+
+def _enumerated_paths(monkeypatch, silent=()):
+    def fingerprint(client):
+        if client.dev.ser.port in silent:
+            raise DeviceBusyError("Timeout")
+        return bytes.fromhex("deadbeef")
+
+    monkeypatch.setattr(
+        specter_diy.serial.tools.list_ports, "comports", lambda: list(_PORTS)
+    )
+    # no simulator
+    monkeypatch.setattr(
+        specter_diy.socket, "socket", MagicMock(side_effect=ConnectionRefusedError)
+    )
+    monkeypatch.setattr(SpecterClient, "get_master_fingerprint", fingerprint)
+    monkeypatch.setattr(SpecterClient, "close", lambda client: None)
+    return [d["path"] for d in specter_diy.enumerate()]
+
+
+def test_enumerate_finds_native_usb_and_uart_bridge(monkeypatch):
+    assert _enumerated_paths(monkeypatch) == ["/dev/native", "/dev/uart"]
+
+
+def test_enumerate_skips_a_bridge_that_does_not_answer(monkeypatch):
+    assert _enumerated_paths(monkeypatch, silent=["/dev/uart"]) == ["/dev/native"]
