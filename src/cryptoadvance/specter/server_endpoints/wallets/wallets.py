@@ -6,10 +6,9 @@ from functools import wraps
 import requests
 from flask import Blueprint
 from flask import current_app as app
-from flask import Response, jsonify, redirect, render_template, request, url_for
+from flask import Response, abort, jsonify, redirect, render_template, request, url_for
 from flask_babel import lazy_gettext as _
 from flask_login import current_user, login_required
-from flask import abort
 
 from ...commands.psbt_creator import PsbtCreator
 from ...helpers import (
@@ -153,17 +152,22 @@ def failed_wallets():
                 wallet = json.loads(request.form["wallet_data"])
                 fullpath = wallet["fullpath"]
                 failed = app.specter.wallet_manager.failed_load_wallets
-                alias = next(
-                    w["alias"] for w in failed if w.get("fullpath") == fullpath
-                )
+                entry = next((w for w in failed if w.get("fullpath") == fullpath), None)
+                if entry is None:
+                    flash(
+                        _("The failed wallet list changed. Please refresh and retry."),
+                        "error",
+                    )
+                    return redirect("/")
                 delete_file(fullpath)
-                current_user.forget_group_wallet(alias)
                 delete_file(fullpath + ".bkp")
                 delete_file(fullpath.replace(".json", "_addr.csv"))
                 delete_file(fullpath.replace(".json", "_txs.csv"))
                 app.specter.wallet_manager.update(
                     comment="via failed_wallets_delete_failed_wallet"
                 )
+                if entry.get("alias"):
+                    current_user.forget_group_wallet(entry["alias"])
             except Exception as e:
                 handle_exception(e)
                 flash(_("Failed to delete wallet: {}").format(str(e)), "error")

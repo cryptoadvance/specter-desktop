@@ -110,6 +110,40 @@ def test_failed_save_does_not_undo_concurrent_edit():
     assert [g["name"] for g in user.wallet_groups] == ["Saved"]
 
 
+@pytest.mark.parametrize("alias", [None, "failed"])
+def test_failed_wallet_cleanup(monkeypatch, alias):
+    import json
+    from flask import Flask
+    from flask_login import LoginManager
+    from cryptoadvance.specter.server_endpoints.wallets import wallets
+
+    app = Flask(__name__)
+    user = make_user()
+    LoginManager(app).request_loader(lambda request: user)
+    app.specter = user.specter
+    manager = app.specter.wallet_manager = user.wallet_manager
+    manager.update = Mock()
+    entry = {"fullpath": "failed.json"}
+    if alias:
+        entry["alias"] = alias
+    manager.failed_load_wallets = [entry]
+    events = []
+    monkeypatch.setattr(wallets, "delete_file", events.append)
+    user.forget_group_wallet = events.append
+    app.register_blueprint(wallets.wallets_endpoint)
+    response = app.test_client().post(
+        "/failed_wallets/",
+        data={"action": "delete_failed_wallet", "wallet_data": json.dumps(entry)},
+    )
+    assert response.status_code == 302
+    assert events == [
+        "failed.json",
+        "failed.json.bkp",
+        "failed_addr.csv",
+        "failed_txs.csv",
+    ] + ([alias] if alias else [])
+
+
 def test_management_endpoint():
     from flask import Flask
     from flask_login import LoginManager
