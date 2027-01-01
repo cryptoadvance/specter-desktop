@@ -1,0 +1,81 @@
+{% extends "base.jinja" %}
+
+{% macro group_form(group=none, member=none) %}
+    <form method="POST" action="{{ url_for('wallets_endpoint.wallet_groups') }}" class="flex flex-wrap gap-2 items-center">
+        <input type="hidden" class="csrf-token" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="chain" value="{{ specter.chain }}">
+        {% if group %}<input type="hidden" name="group_id" value="{{ group.id }}">{% endif %}
+        {% if member %}<input type="hidden" name="alias" value="{{ member.alias }}">{% endif %}
+        {{ caller() }}
+    </form>
+{% endmacro %}
+
+{% macro order_buttons(item, first, last, wallet=false) %}
+    <button class="btn" name="action" value="{{ 'earlier' if wallet else 'up' }}" {% if first %}disabled{% endif %}
+            aria-label="{{ _('Move up') }}: {{ item.name }}">↑</button>
+    <button class="btn" name="action" value="{{ 'later' if wallet else 'down' }}" {% if last %}disabled{% endif %}
+            aria-label="{{ _('Move down') }}: {{ item.name }}">↓</button>
+{% endmacro %}
+
+{% block main %}
+    {% set groups = current_user.wallet_groups %}
+    <div class="max-w-3xl mx-auto space-y-4">
+        <h1>{{ _('Wallet groups') }}</h1>
+        <p>{{ _('Ungrouped wallets always count toward the overall total. Deleting a group moves its wallets to Ungrouped without deleting any wallets.') }}</p>
+        {% call group_form() %}
+            <label for="new-group">{{ _('New group') }}</label>
+            <input id="new-group" type="text" name="name" required maxlength="64">
+            <button class="btn action" name="action" value="create">{{ _('Create group') }}</button>
+        {% endcall %}
+
+        {% for group, members in current_user.grouped_wallets() %}
+            <section class="bg-dark-800 rounded-xl p-4 space-y-3" aria-labelledby="group-title-{{ loop.index }}">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="break-all" id="group-title-{{ loop.index }}">{{ group.name if group else _('Ungrouped') }}</h2>
+                    {% if group %}
+                        <a class="underline" href="{{ url_for('wallets_endpoint.wallets_overview', group=group.id) }}">{{ _('Group overview') }}</a>
+                        {% call group_form(group) %}
+                            {{ order_buttons(group, group.id == groups[0].id, group.id == groups[-1].id) }}
+                            <button class="btn" name="action" value="delete" aria-label="{{ _('Delete group') }}: {{ group.name }}"
+                                    data-confirm="{{ _('Delete this group and ungroup its wallets?') }}" onclick="return confirm(this.dataset.confirm)">{{ _('Delete group') }}</button>
+                        {% endcall %}
+                    {% endif %}
+                </div>
+                {% if group %}
+                    {% call group_form(group) %}
+                        <label for="name-{{ group.id }}">{{ _('Group name') }}</label>
+                        <input id="name-{{ group.id }}" type="text" name="name" required maxlength="64" value="{{ group.name }}">
+                        <label class="flex items-center gap-2">
+                            <input type="checkbox" name="include_in_overall" {% if group.include_in_overall %}checked{% endif %}>
+                            {{ _('Include in overall total') }}
+                        </label>
+                        <button class="btn action" name="action" value="update">{{ _('Save') }}</button>
+                    {% endcall %}
+                {% endif %}
+                {% for member in members %}
+                    <div class="flex flex-wrap items-center gap-2 border-t border-dark-700 pt-3">
+                        <span class="grow break-all">{{ member.name }}</span>
+                        {% if groups %}
+                            {% call group_form(member=member) %}
+                                <select name="group_id" class="max-w-full" aria-label="{{ _('Group for') }} {{ member.name }}">
+                                    <option value="" {% if not group %}selected{% endif %}>{{ _('Ungrouped') }}</option>
+                                    {% for destination in groups %}
+                                        <option value="{{ destination.id }}" {% if group and destination.id == group.id %}selected{% endif %}>{{ destination.name }}</option>
+                                    {% endfor %}
+                                </select>
+                                <button class="btn" name="action" value="assign" aria-label="{{ _('Move wallet') }}: {{ member.name }}">{{ _('Move') }}</button>
+                            {% endcall %}
+                        {% endif %}
+                        {% if group %}
+                            {% call group_form(group, member) %}
+                                {{ order_buttons(member, loop.first, loop.last, wallet=true) }}
+                            {% endcall %}
+                        {% endif %}
+                    </div>
+                {% else %}
+                    <p class="text-dark-200">{{ _('No wallets') }}</p>
+                {% endfor %}
+            </section>
+        {% endfor %}
+    </div>
+{% endblock %}

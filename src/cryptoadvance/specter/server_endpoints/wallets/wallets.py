@@ -6,9 +6,9 @@ from functools import wraps
 import requests
 from flask import Blueprint
 from flask import current_app as app
-from flask import Response, jsonify, redirect, render_template, request, url_for
+from flask import Response, abort, jsonify, redirect, render_template, request, url_for
 from flask_babel import lazy_gettext as _
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from ...commands.psbt_creator import PsbtCreator
 from ...helpers import (
@@ -71,6 +71,31 @@ def inject_common_stuff():
 ################## Wallet overview #######################
 
 
+@wallets_endpoint.route("/wallet_groups/", methods=["GET", "POST"])
+@login_required
+def wallet_groups():
+    if request.method == "POST":
+        if request.form.get("chain") != app.specter.chain:
+            abort(400)
+        try:
+            current_user.edit_wallet_groups(
+                request.form["action"],
+                group_id=request.form.get("group_id", ""),
+                alias=request.form.get("alias", ""),
+                name=request.form.get("name", ""),
+                include="include_in_overall" in request.form,
+            )
+        except ValueError:
+            abort(400, description=_("Check the group name, wallet and network."))
+        return redirect(url_for("wallets_endpoint.wallet_groups"))
+    return render_template(
+        "wallet/groups.jinja",
+        specter=app.specter,
+        rand=rand,
+        services=app.specter.service_manager.services,
+    )
+
+
 @wallets_endpoint.route("/wallets_overview/")
 @login_required
 def wallets_overview():
@@ -86,8 +111,13 @@ def wallets_overview():
         logger.info(f"redirecting to {wallets_overview_vm.wallets_overview_redirect}")
         return redirect(wallets_overview_vm.wallets_overview_redirect)
 
-    wallet: Wallet
-    for wallet in list(app.specter.wallet_manager.wallets.values()):
+    sections = current_user.grouped_wallets()
+    group_id = request.args.get("group")
+    selected = current_user.overview_wallets(group_id, sections)
+    # The overall page also displays the balances of excluded groups.
+    for wallet in (
+        selected if group_id else [w for _, members in sections for w in members]
+    ):
         wallet.update_balance()
         wallet.check_utxo()
 
@@ -97,6 +127,11 @@ def wallets_overview():
         rand=rand,
         services=app.specter.service_manager.services,
         wallets_overview_vm=wallets_overview_vm,
+        overview_wallets=selected,
+        overview_group=next(
+            (g for g, _ in sections if g and g["id"] == group_id), None
+        ),
+        group_summaries=[(g, members) for g, members in sections if g],
     )
 
 
@@ -116,6 +151,14 @@ def failed_wallets():
             try:
                 wallet = json.loads(request.form["wallet_data"])
                 fullpath = wallet["fullpath"]
+                failed = app.specter.wallet_manager.failed_load_wallets
+                entry = next((w for w in failed if w.get("fullpath") == fullpath), None)
+                if entry is None:
+                    flash(
+                        _("The failed wallet list changed. Please refresh and retry."),
+                        "error",
+                    )
+                    return redirect("/")
                 delete_file(fullpath)
                 delete_file(fullpath + ".bkp")
                 delete_file(fullpath.replace(".json", "_addr.csv"))
@@ -123,6 +166,8 @@ def failed_wallets():
                 app.specter.wallet_manager.update(
                     comment="via failed_wallets_delete_failed_wallet"
                 )
+                if entry.get("alias"):
+                    current_user.forget_group_wallet(entry["alias"])
             except Exception as e:
                 handle_exception(e)
                 flash(_("Failed to delete wallet: {}").format(str(e)), "error")
@@ -1016,6 +1061,8 @@ def settings_deletewallet(wallet_alias):
     error = None
     deleted = app.specter.wallet_manager.delete_wallet(wallet, app.specter.node)
     # deleted is a tuple: (specter_wallet_deleted, core_wallet_file_deleted)
+    if deleted[0]:
+        current_user.forget_group_wallet(wallet.alias)
     if deleted == (True, True):
         flash(_("Wallet in Specter and wallet file on node deleted successfully."))
         return redirect(url_for("index"))

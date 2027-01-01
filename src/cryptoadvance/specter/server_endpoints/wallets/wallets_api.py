@@ -453,6 +453,7 @@ def utxo_list(wallet_alias):
 @login_required
 @app.csrf.exempt
 def wallets_overview_txlist():
+    wallets = current_user.overview_wallets(request.args.get("group"))
     idx = int(request.form.get("idx", 0))
     limit = int(request.form.get("limit", 100))
     search = request.form.get("search", None)
@@ -461,6 +462,7 @@ def wallets_overview_txlist():
     fetch_transactions = request.form.get("fetch_transactions", False)
     service_id = request.form.get("service_id")
     txlist = app.specter.wallet_manager.full_txlist(
+        wallets=wallets,
         fetch_transactions=fetch_transactions,
         validate_merkle_proofs=app.specter.config.get("validate_merkle_proofs", False),
         current_blockheight=app.specter.info.get("blocks"),
@@ -476,13 +478,14 @@ def wallets_overview_txlist():
 @login_required
 @app.csrf.exempt
 def wallets_overview_utxo_list():
+    wallets = current_user.overview_wallets(request.args.get("group"))
     idx = int(request.form.get("idx", 0))
     limit = int(request.form.get("limit", 100))
     search = request.form.get("search", None)
     sortby = request.form.get("sortby", None)
     sortdir = request.form.get("sortdir", "asc")
     fetch_transactions = request.form.get("fetch_transactions", False)
-    txlist = app.specter.wallet_manager.full_utxo()
+    txlist = app.specter.wallet_manager.full_utxo(wallets=wallets)
     txlist, page_count = process_txlist(
         txlist, idx=idx, limit=limit, search=search, sortby=sortby, sortdir=sortdir
     )
@@ -806,9 +809,11 @@ def asset_balances(wallet_alias):
 @wallets_endpoint_api.route("/wallets_overview/full_transactions.csv")
 @login_required
 def wallet_overview_txs_csv():
+    wallets = current_user.overview_wallets(request.args.get("group"))
     try:
         validate_merkle_proofs = app.specter.config.get("validate_merkle_proofs", False)
         txlist = app.specter.wallet_manager.full_txlist(
+            wallets=wallets,
             validate_merkle_proofs=validate_merkle_proofs,
         )
         search = request.args.get("search", None)
@@ -837,8 +842,9 @@ def wallet_overview_txs_csv():
 @wallets_endpoint_api.route("/wallets_overview/full_utxo.csv")
 @login_required
 def wallet_overview_utxo_csv():
+    wallets = current_user.overview_wallets(request.args.get("group"))
     try:
-        txlist = app.specter.wallet_manager.full_utxo()
+        txlist = app.specter.wallet_manager.full_utxo(wallets=wallets)
         search = request.args.get("search", None)
         sortby = request.args.get("sortby", "time")
         sortdir = request.args.get("sortdir", "desc")
