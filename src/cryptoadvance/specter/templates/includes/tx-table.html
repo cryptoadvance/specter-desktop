@@ -776,7 +776,6 @@
         }
 
         updateExportUrl() {
-            if (!this.export.href) return;
             const params = new URLSearchParams({
                 exportPrices: this.exportPricesSwitch.checked,
                 search: this.search,
