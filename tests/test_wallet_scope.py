@@ -80,7 +80,8 @@ def overview(monkeypatch):
         info={},
         is_liquid=False,
         node=SimpleNamespace(
-            alias="test", no_tx_hint=lambda: app.jinja_env.from_string("")
+            alias="test",
+            no_tx_hint=lambda: app.jinja_env.from_string('<div id="no-tx-hint"></div>'),
         ),
         price_provider="",
         unit="btc",
@@ -176,3 +177,84 @@ def test_invalid_or_disabled_never_exports_all(overview):
     for view in views:
         with app.test_request_context("/?scope=favorites:one"), pytest.raises(NotFound):
             view.__wrapped__()
+
+
+@pytest.mark.parametrize(
+    "scope,expected", [("favorites:one", ["b"]), ("favorites:none", [])]
+)
+def test_scope_browser(overview, scope, expected):
+    """Optional: pip install playwright; playwright install chromium; pytest tests/test_wallet_scope.py."""
+    from pathlib import Path
+    from threading import Thread
+    from urllib.parse import urlsplit
+
+    from werkzeug.serving import make_server
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    app, _, views = overview
+    app.static_folder = str(
+        Path(__file__).parents[1] / "src/cryptoadvance/specter/static"
+    )
+    app.jinja_env.globals["url_for"] = lambda name, **kw: (
+        "/static/" + kw["filename"] if name == "static" else "/" + name.split(".")[-1]
+    )
+
+    @app.route("/")
+    def index():
+        return (
+            '<script src="/static/helpers.js"></script><main>'
+            + views[0].__wrapped__()
+            + "</main>"
+        )
+
+    for view in views[1:]:
+        method = "GET" if view.__name__.endswith("csv") else "POST"
+        app.add_url_rule(
+            "/" + view.__name__, view_func=view.__wrapped__, methods=[method]
+        )
+
+    with make_server("127.0.0.1", 0, app) as server, playwright.sync_playwright() as pw:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(error.stack))
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/?scope={scope}",
+                wait_until="networkidle",
+            )
+            table = page.locator("tx-table")
+            for mode, endpoint, export in [
+                ("utxo", views[2], views[4]),
+                ("txlist", views[1], views[3]),
+            ]:
+                with page.expect_response(
+                    lambda r: r.request.method == "POST", timeout=5000
+                ) as reload:
+                    table.evaluate("(t, mode) => t[mode + 'ViewBtn'].click()", mode)
+                response = reload.value
+                assert urlsplit(response.url).path == "/" + endpoint.__name__
+                assert response.ok
+                rows = json.loads(response.json()["txlist"])
+                assert [row["wallet_alias"] for row in rows] == expected
+                page.wait_for_function(
+                    "document.querySelector('tx-table').emptyRow.classList.contains('hidden')",
+                    timeout=5000,
+                )
+                assert not errors
+                assert table.locator("tx-row").evaluate_all(
+                    "rows => rows.map(r => [r.dataset.mode, r.dataset.wallet])"
+                ) == [[mode + "-overview", alias] for alias in expected]
+                with page.expect_download(timeout=5000) as download:
+                    table.evaluate("t => t.export.click()")
+                assert urlsplit(download.value.url).path == "/" + export.__name__
+                with download.value.path().open(newline="") as stream:
+                    reader = csv.reader(stream)
+                    assert next(reader)[0] == "Wallet"
+                    assert [row[0] for row in reader] == expected
+            browser.close()
+        finally:
+            server.shutdown()
+            thread.join()
