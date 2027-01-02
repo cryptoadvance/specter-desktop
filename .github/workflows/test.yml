@@ -96,6 +96,13 @@ jobs:
       - name: Test release runner handoff and signing policy (offline)
         run: python -m unittest discover -s utils/macos-runner
 
+      - name: Enable Chromium for wallet scope reload and CSV tests
+        run: |
+          python -m pip install playwright==1.65.3
+          python -m playwright install --with-deps --only-shell chromium
+          # Fail here rather than letting pytest.importorskip hide a broken install.
+          python -c 'import playwright.sync_api'
+
       - name: Run pytest
         run: >
           pytest
