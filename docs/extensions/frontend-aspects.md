@@ -161,7 +161,9 @@ def callback_add_wallet_scopes(self, context):
 
 Use a unique, stable `<extension id>:<local id>` and a separate display title. Pass only the ID in the overview URL (e.g. `?scope=demo:first` for extension `demo`). Omitting `scope` or using the reserved `scope=all` selects all loaded wallets. An unknown, disabled or ambiguous selection returns HTTP 404 rather than falling back to all wallets.
 
-Core resolves the selection on each request for overview balances, transaction and UTXO tables, and their CSV exports. Supply aliases as a tuple of strings. Core ignores unavailable aliases and counts duplicates once. A valid empty selection shows zero and exports no data rows. This is a **presentation filter, not authorization**: it does not change the wallet inventory or restrict access to individual wallets.
+Keep `callback_add_wallet_scopes` **fast and side-effect free**. Core calls it on each request for a named scope, including the overview, transaction and UTXO table reloads, page changes, and CSV exports. Avoid network calls and never save settings in this callback. Requests without `scope` or with `scope=all` skip it.
+
+Supply aliases as a tuple of strings. Core ignores unavailable aliases and counts duplicates once. A valid empty selection shows zero and exports no data rows. This is a **presentation filter, not authorization**: it does not change the wallet inventory or restrict access to individual wallets.
 
 ## Extending certain pages or complete endpoints (don't use this for now)
 
