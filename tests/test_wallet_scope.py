@@ -58,7 +58,7 @@ def wallet(alias, value):
         amount_confirmed=value,
         amount_unconfirmed=0,
         amount_immature=0,
-        rescan_progress=None,
+        rescan_progress=0.5,
     )
 
 
@@ -97,13 +97,15 @@ def overview(monkeypatch):
         btcunitamount_fixed_decimals=str,
         altunit=str,
         assetlabel=str,
-        average_of_attribute=lambda values, attribute: None,
     )
     app.jinja_env.globals.update(csrf_token=str, url_for=lambda *args, **kwargs: "/")
     monkeypatch.setattr(
         "cryptoadvance.specter.wallet_scope.current_user", SimpleNamespace(id="alice")
     )
     with app.app_context():
+        from cryptoadvance.specter.server_endpoints.filters import average_of_attribute
+
+        app.jinja_env.filters["average_of_attribute"] = average_of_attribute
         api = import_module(
             "cryptoadvance.specter.server_endpoints.wallets.wallets_api"
         )
@@ -148,6 +150,9 @@ def assert_selection(overview, query, total, expected):
         with app.test_request_context("/?" + query):
             response = view.__wrapped__()
             if view == views[0]:
+                assert ("_balances_wallet_rescan_percents" in response) == bool(
+                    expected
+                )
                 assert (
                     f'id="fullbalance_amount" class="right-align">{total}<' in response
                 )
