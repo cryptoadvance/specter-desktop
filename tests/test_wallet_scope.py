@@ -2,6 +2,7 @@ import csv
 import json
 from importlib import import_module
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 from flask import Flask, render_template
@@ -179,6 +180,38 @@ def test_invalid_or_disabled_never_exports_all(overview):
             view.__wrapped__()
 
 
+def check_filtered_pages(page, table, endpoint):
+    def check_reload(action, indices):
+        with page.expect_response(
+            lambda r: urlsplit(r.url).path == "/" + endpoint.__name__, timeout=5000
+        ) as reload:
+            table.evaluate(action)
+        assert reload.value.ok
+        rows = json.loads(reload.value.json()["txlist"])
+        expected = [["b", f"match-b-{i}"] for i in indices]
+        assert [[row["wallet_alias"], row["txid"]] for row in rows] == expected
+        page.wait_for_function(
+            """expected => {
+                const table = document.querySelector('tx-table');
+                const rows = [...table.shadowRoot.querySelectorAll('tx-row')];
+                return JSON.stringify(rows.map(r => [r.dataset.wallet, r.tx.txid]))
+                    === JSON.stringify(expected);
+            }""",
+            arg=expected,
+            timeout=5000,
+        )
+
+    check_reload(
+        "t => { t.searchInput.value = 'match'; t.searchInput.onchange(); }",
+        range(26, 1, -1),
+    )
+    # Header clicks are disabled in tx-table; exercise the component's sort state.
+    check_reload(
+        "t => { t.sortdir = 'asc'; t.updateExportUrl(); t.update(); }", range(1, 26)
+    )
+    check_reload("t => t.paginationNext.click()", [26])
+
+
 @pytest.mark.parametrize(
     "scope,expected", [("favorites:one", ["b"]), ("favorites:none", [])]
 )
@@ -186,12 +219,19 @@ def test_scope_browser(overview, scope, expected):
     """Optional: pip install playwright; playwright install chromium; pytest tests/test_wallet_scope.py."""
     from pathlib import Path
     from threading import Thread
-    from urllib.parse import urlsplit
 
     from werkzeug.serving import make_server
 
     playwright = pytest.importorskip("playwright.sync_api")
     app, _, views = overview
+    for w in app.specter.wallet_manager.wallets.values():
+        # Both wallets match the search; the newest row in each does not.
+        w.full_utxo = [
+            dict(w.full_utxo[0], time=i, confirmations=1, txid=f"match-{w.alias}-{i}")
+            for i in range(1, 28)
+        ]
+        w.full_utxo[-1]["txid"] = "other"
+        w.txlist = lambda w=w, **kwargs: list(w.full_utxo)
     app.static_folder = str(
         Path(__file__).parents[1] / "src/cryptoadvance/specter/static"
     )
@@ -230,6 +270,14 @@ def test_scope_browser(overview, scope, expected):
                 ("utxo", views[2], views[4]),
                 ("txlist", views[1], views[3]),
             ]:
+                if mode == "txlist" and expected:
+                    table.evaluate(
+                        """t => {
+                            t.idx = 0;
+                            t.search = t.searchInput.value = '';
+                            t.sortdir = 'desc';
+                        }"""
+                    )
                 with page.expect_response(
                     lambda r: r.request.method == "POST", timeout=5000
                 ) as reload:
@@ -238,22 +286,34 @@ def test_scope_browser(overview, scope, expected):
                 assert urlsplit(response.url).path == "/" + endpoint.__name__
                 assert response.ok
                 rows = json.loads(response.json()["txlist"])
-                assert [row["wallet_alias"] for row in rows] == expected
+                assert [row["wallet_alias"] for row in rows] == expected * 25
                 page.wait_for_function(
                     "document.querySelector('tx-table').emptyRow.classList.contains('hidden')",
                     timeout=5000,
                 )
                 assert not errors
-                assert table.locator("tx-row").evaluate_all(
-                    "rows => rows.map(r => [r.dataset.mode, r.dataset.wallet])"
-                ) == [[mode + "-overview", alias] for alias in expected]
+                assert (
+                    table.locator("tx-row").evaluate_all(
+                        "rows => rows.map(r => [r.dataset.mode, r.dataset.wallet])"
+                    )
+                    == [[mode + "-overview", alias] for alias in expected] * 25
+                )
+                if expected:
+                    check_filtered_pages(page, table, endpoint)
                 with page.expect_download(timeout=5000) as download:
                     table.evaluate("t => t.export.click()")
                 assert urlsplit(download.value.url).path == "/" + export.__name__
                 with download.value.path().open(newline="") as stream:
                     reader = csv.reader(stream)
-                    assert next(reader)[0] == "Wallet"
-                    assert [row[0] for row in reader] == expected
+                    header = next(reader)
+                    assert header[0] == "Wallet"
+                    txid = header.index("TxID")
+                    assert [(row[0], row[txid]) for row in reader] == [
+                        (alias, f"match-{alias}-{i}")
+                        for alias in expected
+                        for i in range(1, 27)
+                    ]
+                assert not errors
             browser.close()
         finally:
             server.shutdown()
