@@ -146,6 +146,25 @@ A reasonable `mywalletdetails.jinja` would look like this:
 
 ![](./images/extensions/add_wallettabs.png)
 
+## Filtering Wallets Overview with `add_wallet_scopes`
+
+Implement `callback_add_wallet_scopes(self, context)` on your service to return a list of `WalletScope` declarations. The read-only `WalletScopeContext` contains `user_id` (the current user), `chain` (the current network) and `wallet_aliases` (a tuple of loaded wallet aliases for that user and network). Key saved selections by both `user_id` and `chain`.
+
+For example, this service method selects the first loaded wallet, or none if no wallets are loaded:
+
+```python
+def callback_add_wallet_scopes(self, context):
+    from cryptoadvance.specter.wallet_scope import WalletScope
+
+    return [WalletScope(f"{self.id}:first", "First wallet", context.wallet_aliases[:1])]
+```
+
+Use a unique, stable `<extension id>:<local id>` and a separate display title. Pass only the ID in the overview URL (e.g. `?scope=demo:first` for extension `demo`). Omitting `scope` or using the reserved `scope=all` selects all loaded wallets. An unknown, disabled or ambiguous selection returns HTTP 404 rather than falling back to all wallets.
+
+Keep `callback_add_wallet_scopes` **fast and side-effect free**. Core calls it on each request for a named scope, including the overview, transaction and UTXO table reloads, page changes, and CSV exports. Avoid network calls and never save settings in this callback. Requests without `scope` or with `scope=all` skip it.
+
+Supply aliases as a tuple of strings. Core ignores unavailable aliases and counts duplicates once. A valid empty selection shows zero and exports no data rows. This is a **presentation filter, not authorization**: it does not change the wallet inventory or restrict access to individual wallets.
+
 ## Extending certain pages or complete endpoints (don't use this for now)
 
 For some endpoints, there is the possibility to extend/change parts of a page or the complete page. This works by declaring the `callback_adjust_view_model` method in your extension and modify the ViewModel which got passed into the callback. As there is only one callback for all types of ViewModels, you will need to check for the type that you're expecting and only adjust this type. Here is an example:
