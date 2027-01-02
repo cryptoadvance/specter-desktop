@@ -176,21 +176,21 @@ def assert_selection(overview, query, total, expected):
 
 
 @pytest.mark.parametrize("failure", ["raises", "malformed", "partial"])
-def test_provider_failure_is_local(overview, failure):
+def test_provider_failure_is_local(overview, failure, caplog):
     class Broken:
         id = "broken"
         sort_priority = 100
 
         def callback_add_wallet_scopes(self, context):
             if failure == "raises":
-                raise RuntimeError("provider unavailable")
+                raise RuntimeError("private-wallet-alias")
             if failure == "malformed":
                 return [{"id": "broken:one"}]
             return self.partial()
 
         def partial(self):
             yield WalletScope("broken:one", "Partial", ("a",))
-            raise RuntimeError("incomplete declarations")
+            raise RuntimeError("private-wallet-alias")
 
     app, executor, views = overview
     executor.extensions["broken"] = Broken()
@@ -198,6 +198,10 @@ def test_provider_failure_is_local(overview, failure):
     for view in views:
         with app.test_request_context("/?scope=broken:one"), pytest.raises(NotFound):
             view.__wrapped__()
+    if failure in ("raises", "partial"):
+        assert "Wallet scope provider broken failed (RuntimeError)" in caplog.messages
+        assert "private-wallet-alias" not in caplog.text
+        assert all(r.exc_info is None for r in caplog.records if "broken" in r.message)
 
 
 def test_invalid_or_disabled_never_exports_all(overview):
