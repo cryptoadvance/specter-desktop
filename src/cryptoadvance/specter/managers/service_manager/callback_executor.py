@@ -119,9 +119,19 @@ class CallbackExecutor:
                         kwargs["scheduler"],
                         lambda ext=ext: self.callback_allowed(ext, callback),
                     )
-                return_values[ext.id] = getattr(ext, f"callback_{callback.id}")(
-                    *args, **ext_kwargs
-                )
+                try:
+                    result = getattr(ext, f"callback_{callback.id}")(
+                        *args, **ext_kwargs
+                    )
+                    if callback is add_wallet_scopes and result is not None:
+                        # Consume lazy providers atomically, before publishing any scope.
+                        result = tuple(result)
+                except Exception:
+                    if callback is not add_wallet_scopes:
+                        raise
+                    logger.warning("Wallet scope provider %s failed", ext.id)
+                    continue
+                return_values[ext.id] = result
                 # logger.debug(f"returned {return_values[ext.id]}")
 
                 if callback.return_style == "middleware":

@@ -38,9 +38,17 @@ def resolve_wallet_scope():
     declarations = app.specter.service_manager.execute_ext_callbacks(
         add_wallet_scopes, context
     )
-    matches = [
-        scope for scope in declarations.get(provider, ()) if scope.id == requested[0]
-    ]
+    scopes = declarations.get(provider, ())
+    if not all(
+        isinstance(scope, WalletScope)
+        and isinstance(scope.id, str)
+        and isinstance(scope.title, str)
+        and isinstance(scope.wallet_aliases, tuple)
+        and all(isinstance(alias, str) for alias in scope.wallet_aliases)
+        for scope in scopes
+    ):
+        abort(404)
+    matches = [scope for scope in scopes if scope.id == requested[0]]
     if len(matches) != 1:
         abort(404)
     scope = matches[0]

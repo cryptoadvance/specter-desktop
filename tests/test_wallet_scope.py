@@ -139,6 +139,10 @@ def overview(monkeypatch):
     ],
 )
 def test_overview(overview, query, total, expected):
+    assert_selection(overview, query, total, expected)
+
+
+def assert_selection(overview, query, total, expected):
     app, executor, views = overview
     for view in views:
         with app.test_request_context("/?" + query):
@@ -160,6 +164,31 @@ def test_overview(overview, query, total, expected):
     assert (
         app.specter.wallet_manager.joined_balance()["assets"]["token"]["trusted"] == 7
     )
+
+
+@pytest.mark.parametrize("failure", ["raises", "malformed", "partial"])
+def test_provider_failure_is_local(overview, failure):
+    class Broken:
+        id = "broken"
+        sort_priority = 100
+
+        def callback_add_wallet_scopes(self, context):
+            if failure == "raises":
+                raise RuntimeError("provider unavailable")
+            if failure == "malformed":
+                return [{"id": "broken:one"}]
+            return self.partial()
+
+        def partial(self):
+            yield WalletScope("broken:one", "Partial", ("a",))
+            raise RuntimeError("incomplete declarations")
+
+    app, executor, views = overview
+    executor.extensions["broken"] = Broken()
+    assert_selection(overview, "scope=favorites:one", 5, ["b"])
+    for view in views:
+        with app.test_request_context("/?scope=broken:one"), pytest.raises(NotFound):
+            view.__wrapped__()
 
 
 def test_invalid_or_disabled_never_exports_all(overview):
