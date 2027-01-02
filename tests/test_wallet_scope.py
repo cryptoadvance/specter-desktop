@@ -153,6 +153,10 @@ def assert_selection(overview, query, total, expected):
                 )
                 if "favorites:" in query:
                     assert f'overview-scope="{query[6:]}"' in response
+                    title = "Savings" if expected else "Empty"
+                    assert f'<h2 id="overview-scope-title">{title}</h2>' in response
+                else:
+                    assert 'id="overview-scope-title"' not in response
             elif view.__name__.endswith("csv"):
                 rows = list(csv.reader(response.get_data(as_text=True).splitlines()))
                 assert rows[0][0] == "Wallet"
@@ -294,6 +298,9 @@ def test_scope_browser(overview, scope, expected):
                 f"http://127.0.0.1:{server.server_port}/?scope={scope}",
                 wait_until="networkidle",
             )
+            heading = page.locator("#overview-scope-title")
+            assert heading.is_visible()
+            assert heading.inner_text() == ("Savings" if expected else "Empty")
             table = page.locator("tx-table")
             for mode, endpoint, export in [
                 ("utxo", views[2], views[4]),

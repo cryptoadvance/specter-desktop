@@ -1,6 +1,7 @@
 {% from 'wallet/history/components/total_wallet_balances.jinja' import total_wallet_balances %}
 {% if overview_scope %}
     <a href="{{ url_for('wallets_endpoint.wallets_overview', scope='all') }}">{{ _('Wallets Overview') }}</a>
+    <h2 id="overview-scope-title">{{ overview_scope.title | e }}</h2>
 {% endif %}
 {{ total_wallet_balances(
     overview_scope.title | e if overview_scope else _("Combined Wallet Balances"),
