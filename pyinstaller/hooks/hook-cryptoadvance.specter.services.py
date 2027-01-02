@@ -1,5 +1,9 @@
 import logging
+from pathlib import Path
+from PyInstaller.config import CONF
+from cryptoadvance.specter.config import ProductionConfig
 from cryptoadvance.specter.managers.service_manager import ExtensionManager
+from cryptoadvance.specter.services.catalog import CATALOG_FILE, write_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +21,13 @@ service_static_datas = [
 service_packages = ExtensionManager.get_service_packages()
 
 
-datas = [*service_template_datas, *service_static_datas]
+catalog = Path(CONF["workpath"]) / CATALOG_FILE
+# Frozen catalog cards reflect the build configuration; runtime EXTENSION_LIST
+# changes cannot add cards for modules not configured when this bundle was built.
+write_catalog(
+    catalog, set(service_packages).intersection(ProductionConfig.EXTENSION_LIST)
+)
+datas = [*service_template_datas, *service_static_datas, (str(catalog), ".")]
 
 hiddenimports = [*service_packages]
 
